@@ -139,10 +139,10 @@ zip -qry CarWithin-KOVE-unsigned.ipa Payload
 
 工具：
 
-- [tools/kove/kove_sender.py](../tools/kove/kove_sender.py) — EY 发送端原型（Mac/Linux）
-- [tools/kove/probe_gauge.py](../tools/kove/probe_gauge.py) — 被动读取 11111/11113
-- [tools/kove/ble_scan.swift](../tools/kove/ble_scan.swift) — macOS BLE 扫描
-- [tools/kove/make_qr.swift](../tools/kove/make_qr.swift) — 生成测试二维码
+- [tools/kove/kove_sender.py](../Tools/kove/kove_sender.py) — EY 发送端原型（Mac/Linux）
+- [tools/kove/probe_gauge.py](../Tools/kove/probe_gauge.py) — 被动读取 11111/11113
+- [tools/kove/ble_scan.swift](../Tools/kove/ble_scan.swift) — macOS BLE 扫描
+- [tools/kove/make_qr.swift](../Tools/kove/make_qr.swift) — 生成测试二维码
 
 ---
 
