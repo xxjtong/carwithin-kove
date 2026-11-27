@@ -255,7 +255,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .zeehoAE2: return CWL("极核 AE2 Pro 5 寸")
             case .cfmoto5: return CWL("春风 5 寸")
             case .cfmoto62: return CWL("春风 6.2 寸")
-            case .kove: return CWL("凯越 KOVE")
+            case .kove: return CWL("凯越 800X 硬汉")
             }
         }
         var ninebotMode: NinebotOutput.Mode? {
