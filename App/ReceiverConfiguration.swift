@@ -33,6 +33,7 @@ struct ReceiverConfiguration {
     var zeehoVideoMode: ZeehoVideoMode = .transcode
     /// 春风仪表（MotoPlay / PXC）：手机监听 10920/10921/10922，向仪表 10930 探测。
     /// 留空表示自动取本机所在网段的网关（仪表热点一般是 .1）。
+    var koveEnabled = false
     var cfmotoAddress: String?
     var cfmotoProfile: CfmotoProfile?
     var ninebotAddress: String?

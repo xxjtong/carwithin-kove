@@ -63,6 +63,7 @@ final class NativeReceiver {
     var onNinebotState: ((String) -> Void)?
     private let cfmoto5 = CfmotoOutput(name: "cfmoto5")
     private let cfmoto62 = CfmotoOutput(name: "cfmoto62")
+    private let kove = KoveOutput()
     var onCfmotoState: ((String) -> Void)?
     private let tailing = TailingOutput()
     var onTailingState: ((String) -> Void)?
@@ -146,6 +147,11 @@ final class NativeReceiver {
                              onState: { [weak self] in self?.onCfmotoState?($0) },
                              onLog: { [weak self] in self?.log($0) },
                              requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "春风解码恢复") })
+            }
+            if configuration.koveEnabled {
+                self.kove.start(targetAddress: "192.168.13.1",
+                                onLog: { [weak self] in self?.log($0) },
+                                requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "凯越解码恢复") })
             }
             if let target = configuration.ninebotAddress {
                 self.ninebot.start(localAddress: configuration.address, targetAddress: target, mode: configuration.ninebotMode,
@@ -370,6 +376,7 @@ final class NativeReceiver {
         ninebot.stop()
         cfmoto5.stop()
         cfmoto62.stop()
+        kove.stop()
         tailing.stop()
         carLink.stop()
         #if DEBUG
@@ -473,6 +480,7 @@ final class NativeReceiver {
                         let output = cfmoto == .sixInch ? self.cfmoto62 : self.cfmoto5
                         output.append(data, codec: codec, keyframe: keyframe)
                     }
+                    if configuration.koveEnabled { self.kove.append(data, codec: codec, keyframe: keyframe) }
                     if configuration.tailingAddress != nil { self.tailing.append(data, codec: codec) }
                     if configuration.carLifeEnabled { self.carLife.append(data, codec: codec) }
                     if configuration.carLinkRelayAddress != nil { self.carLink.append(data, codec: codec) }
@@ -579,4 +587,282 @@ final class NativeReceiver {
         }
     }
     private func log(_ message: String) { DispatchQueue.main.async { [weak self] in self?.onLog?(message) } }
+}
+
+// MARK: - 凯越（KOVE / EY）输出
+
+/// 凯越仪表投屏：11113 控制（EY+JSON）+ 11111 视频（AA BB CC）。
+/// 车机先回 OK 参数，再按 592×800/30fps/2000kbps 推 H.264。
+final class KoveOutput {
+    private let queue = DispatchQueue(label: "CarWithin.kove", qos: .userInitiated)
+    private var control: NWConnection?
+    private var video: NWConnection?
+    private var controlBuffer = Data()
+    private var videoBuffer = Data()
+    private var target = ""
+    private var running = false
+    private var videoReady = false
+    private var frameCount = 0
+    private var startedAt = DispatchTime.now()
+    private var onLog: ((String) -> Void)?
+    private var requestKeyframe: (() -> Void)?
+    private var lastHeartbeatLog = DispatchTime.now()
+
+    func start(targetAddress: String, onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.stopLocked(notify: false)
+            self.target = targetAddress
+            self.onLog = onLog
+            self.requestKeyframe = requestKeyframe
+            self.running = true
+            self.log("凯越：连接 \(targetAddress):11113/11111；启动后在仪表按 ESC 切到导航页")
+            self.startControl()
+            self.startVideo()
+        }
+    }
+
+    func append(_ data: Data, codec: VideoCodec, keyframe: Bool) {
+        guard codec == .h264, !data.isEmpty else { return }
+        queue.async { [weak self] in
+            guard let self, self.running, self.videoReady else { return }
+            self.sendVideo(data)
+        }
+    }
+
+    func stop() {
+        queue.async { [weak self] in self?.stopLocked(notify: true) }
+    }
+
+    private func stopLocked(notify: Bool) {
+        running = false
+        videoReady = false
+        control?.cancel()
+        video?.cancel()
+        control = nil
+        video = nil
+        controlBuffer.removeAll(keepingCapacity: false)
+        videoBuffer.removeAll(keepingCapacity: false)
+        if notify { log("凯越：已停止") }
+    }
+
+    private func startControl() {
+        guard let port = NWEndpoint.Port(rawValue: 11113) else { return }
+        let c = NWConnection(host: NWEndpoint.Host(target), port: port, using: .tcp)
+        control = c
+        c.stateUpdateHandler = { [weak self, weak c] state in
+            guard let self, let c, self.control === c else { return }
+            switch state {
+            case .ready:
+                self.log("凯越：11113 控制通道已连接")
+                self.sendEY(["fun": "weather", "data": [
+                    "currentTemp": "20", "highTemp": "20", "lowTemp": "10",
+                    "humidity": "50", "weather": "晴"
+                ]])
+                self.sendEY(["fun": "activate", "type": "1"])
+                self.receiveControl(c)
+            case .failed(let error):
+                self.log("凯越：11113 连接失败 \(error.localizedDescription)")
+                self.control = nil
+            case .cancelled:
+                if self.control === c { self.control = nil }
+            default:
+                break
+            }
+        }
+        c.start(queue: queue)
+    }
+
+    private func startVideo() {
+        guard let port = NWEndpoint.Port(rawValue: 11111) else { return }
+        let c = NWConnection(host: NWEndpoint.Host(target), port: port, using: .tcp)
+        video = c
+        videoReady = false
+        c.stateUpdateHandler = { [weak self, weak c] state in
+            guard let self, let c, self.video === c else { return }
+            switch state {
+            case .ready:
+                self.log("凯越：11111 视频通道已连接，发送 MIRROR_START")
+                self.sendStart()
+                self.receiveVideo(c)
+            case .failed(let error):
+                self.log("凯越：11111 连接失败 \(error.localizedDescription)")
+                self.videoReady = false
+                self.video = nil
+            case .cancelled:
+                if self.video === c { self.video = nil }
+                self.videoReady = false
+            default:
+                break
+            }
+        }
+        c.start(queue: queue)
+    }
+
+    private func sendStart() {
+        var w = UInt16(592).littleEndian
+        var h = UInt16(800).littleEndian
+        var payload = Data(bytes: &w, count: 2)
+        payload.append(Data(bytes: &h, count: 2))
+        sendFrame(0x04, payload)
+    }
+
+    private func sendWH() {
+        var h = UInt16(800).littleEndian
+        var w = UInt16(592).littleEndian
+        var payload = Data(bytes: &h, count: 2)
+        payload.append(Data(bytes: &w, count: 2))
+        sendFrame(0x06, payload)
+    }
+
+    private func sendVideo(_ data: Data) {
+        let elapsed = DispatchTime.now().uptimeNanoseconds - startedAt.uptimeNanoseconds
+        var timestamp = UInt32(truncatingIfNeeded: elapsed / 1_000_000).littleEndian
+        var payload = Data(bytes: &timestamp, count: 4)
+        payload.append(data)
+        sendFrame(0x00, payload)
+        frameCount += 1
+        if frameCount % 30 == 0 { sendWH() }
+    }
+
+    private func sendFrame(_ function: UInt8, _ payload: Data) {
+        guard let video else { return }
+        var frame = Data([0xAA, 0xBB, 0xCC, function, 0x00, 0x00, 0x00, 0x00])
+        var length = UInt32(payload.count).littleEndian
+        frame.append(Data(bytes: &length, count: 4))
+        frame.append(payload)
+        video.send(content: frame, completion: .contentProcessed { [weak self] error in
+            if let error { self?.log("凯越：视频发送失败 \(error.localizedDescription)") }
+        })
+    }
+
+    private func sendEY(_ object: [String: Any]) {
+        guard let control else { return }
+        guard let json = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+        var frame = Data("EY".utf8)
+        var jsonLength = UInt32(json.count).bigEndian
+        var binaryLength = UInt32(0).bigEndian
+        frame.append(Data(bytes: &jsonLength, count: 4))
+        frame.append(Data(bytes: &binaryLength, count: 4))
+        frame.append(json)
+        control.send(content: frame, completion: .contentProcessed { [weak self] error in
+            if let error { self?.log("凯越：控制发送失败 \(error.localizedDescription)") }
+        })
+    }
+
+    private func receiveControl(_ c: NWConnection) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak c] data, _, isComplete, error in
+            guard let self, let c, self.control === c else { return }
+            if let data {
+                self.controlBuffer.append(data)
+                self.parseControl()
+            }
+            if let error {
+                self.log("凯越：11113 接收失败 \(error.localizedDescription)")
+                return
+            }
+            if !isComplete { self.receiveControl(c) }
+        }
+    }
+
+    private func parseControl() {
+        while controlBuffer.count >= 10, controlBuffer[0] == 0x45, controlBuffer[1] == 0x59 {
+            let jsonLength = Int(u32be(controlBuffer, 2))
+            let binaryLength = Int(u32be(controlBuffer, 6))
+            guard jsonLength >= 0, jsonLength < 100_000, binaryLength < 100_000,
+                  controlBuffer.count >= 10 + jsonLength + binaryLength else { return }
+            let json = controlBuffer.subdata(in: 10 ..< 10 + jsonLength)
+            controlBuffer.removeFirst(10 + jsonLength + binaryLength)
+            if let text = String(data: json, encoding: .utf8) {
+                log("凯越：控制 \(text.prefix(180))")
+            }
+        }
+        if controlBuffer.count > 4096 { controlBuffer.removeFirst() }
+    }
+
+    private func receiveVideo(_ c: NWConnection) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak c] data, _, isComplete, error in
+            guard let self, let c, self.video === c else { return }
+            if let data {
+                self.videoBuffer.append(data)
+                self.parseVideo()
+            }
+            if let error {
+                self.log("凯越：11111 接收失败 \(error.localizedDescription)")
+                self.videoReady = false
+                return
+            }
+            if !isComplete { self.receiveVideo(c) }
+        }
+    }
+
+    private func parseVideo() {
+        while true {
+            if videoBuffer.count >= 2, videoBuffer[0] == 0x4F, videoBuffer[1] == 0x4B {
+                guard videoBuffer.count >= 13 else { return }
+                let ok = videoBuffer.prefix(13)
+                videoBuffer.removeFirst(13)
+                handleOK(ok)
+                continue
+            }
+            if videoBuffer.count >= 3, videoBuffer[0] == 0xAA, videoBuffer[1] == 0xBB, videoBuffer[2] == 0xCC {
+                guard videoBuffer.count >= 12 else { return }
+                let length = Int(u32le(videoBuffer, 8))
+                guard length >= 0, length < 1_000_000, videoBuffer.count >= 12 + length else { return }
+                let frame = videoBuffer.prefix(12 + length)
+                let function = frame[3]
+                let payload = frame.subdata(in: 12 ..< 12 + length)
+                videoBuffer.removeFirst(12 + length)
+                if function == 0x0F {
+                    logHeartbeat(payload)
+                } else if payload.count >= 13, payload[0] == 0x4F, payload[1] == 0x4B {
+                    handleOK(payload)
+                }
+                continue
+            }
+            if videoBuffer.count > 64 { videoBuffer.removeFirst() } else { return }
+        }
+    }
+
+    private func handleOK(_ data: Data) {
+        guard data.count >= 13 else { return }
+        let width = Int(u16le(data, 2))
+        let height = Int(u16le(data, 4))
+        let fps = Int(data[10])
+        let bitrate = Int(u16le(data, 11))
+        guard width > 0, height > 0 else { return }
+        if videoReady { return }
+        videoReady = true
+        frameCount = 0
+        startedAt = DispatchTime.now()
+        log("凯越：车机 OK \(width)×\(height) @\(fps)fps \(bitrate)kbps，开始推流")
+        requestKeyframe?()
+    }
+
+    private func logHeartbeat(_ payload: Data) {
+        let now = DispatchTime.now()
+        guard now.uptimeNanoseconds - lastHeartbeatLog.uptimeNanoseconds > 10_000_000_000 else { return }
+        lastHeartbeatLog = now
+        if let text = String(data: payload, encoding: .utf8) {
+            log("凯越：心跳 \(text)")
+        }
+    }
+
+    private func log(_ message: String) {
+        onLog?(message)
+    }
+
+    private func u16le(_ data: Data, _ offset: Int) -> UInt16 {
+        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+    }
+
+    private func u32le(_ data: Data, _ offset: Int) -> UInt32 {
+        UInt32(data[offset]) | (UInt32(data[offset + 1]) << 8) |
+        (UInt32(data[offset + 2]) << 16) | (UInt32(data[offset + 3]) << 24)
+    }
+
+    private func u32be(_ data: Data, _ offset: Int) -> UInt32 {
+        (UInt32(data[offset]) << 24) | (UInt32(data[offset + 1]) << 16) |
+        (UInt32(data[offset + 2]) << 8) | UInt32(data[offset + 3])
+    }
 }
