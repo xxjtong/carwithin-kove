@@ -1,5 +1,8 @@
 name: build-carwithin
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
@@ -47,3 +50,17 @@ jobs:
           name: CarWithin-unsigned
           path: CarWithin-unsigned.ipa
           if-no-files-found: error
+
+      - name: Publish IPA to artifacts branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan artifacts
+          git rm -rf . || true
+          cp CarWithin-unsigned.ipa ./CarWithin-unsigned.ipa
+          git add CarWithin-unsigned.ipa
+          git commit -m "CI build ${GITHUB_RUN_NUMBER}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:artifacts
