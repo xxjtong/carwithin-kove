@@ -32,8 +32,8 @@ enum CarPlayInfo {
         if config.koveEnabled {
             // 凯越仪表顶部/底部有自绘状态栏，CarPlay 安全区避开这两条，
             // 否则底部 Dock 会被车机状态栏遮住一半。
-            let top = 80
-            let bottom = 100
+            let top = 0
+            let bottom = 60
             safe["originYPixels"] = top
             safe["heightPixels"] = max(320, config.height - top - bottom)
             safe["drawUIOutsideSafeArea"] = false
