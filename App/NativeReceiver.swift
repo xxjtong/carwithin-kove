@@ -701,14 +701,14 @@ final class KoveOutput {
 
     private func sendStart() {
         var w = UInt16(592).littleEndian
-        var h = UInt16(780).littleEndian
+        var h = UInt16(800).littleEndian
         var payload = Data(bytes: &w, count: 2)
         payload.append(Data(bytes: &h, count: 2))
         sendFrame(0x04, payload)
     }
 
     private func sendWH() {
-        var h = UInt16(780).littleEndian
+        var h = UInt16(800).littleEndian
         var w = UInt16(592).littleEndian
         var payload = Data(bytes: &h, count: 2)
         payload.append(Data(bytes: &w, count: 2))
