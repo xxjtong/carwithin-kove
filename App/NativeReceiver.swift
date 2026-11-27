@@ -772,12 +772,12 @@ final class KoveOutput {
             guard jsonLength >= 0, jsonLength < 100_000, binaryLength < 100_000,
                   controlBuffer.count >= 10 + jsonLength + binaryLength else { return }
             let json = controlBuffer.subdata(in: 10 ..< 10 + jsonLength)
-            controlBuffer.removeFirst(10 + jsonLength + binaryLength)
+            controlBuffer = Data(controlBuffer.dropFirst(10 + jsonLength + binaryLength))
             if let text = String(data: json, encoding: .utf8) {
                 log("凯越：控制 \(text.prefix(180))")
             }
         }
-        if controlBuffer.count > 4096 { controlBuffer.removeFirst() }
+        if controlBuffer.count > 4096 { controlBuffer = Data(controlBuffer.dropFirst()) }
     }
 
     private func receiveVideo(_ c: NWConnection) {
@@ -801,7 +801,7 @@ final class KoveOutput {
             if videoBuffer.count >= 2, videoBuffer[0] == 0x4F, videoBuffer[1] == 0x4B {
                 guard videoBuffer.count >= 13 else { return }
                 let ok = videoBuffer.prefix(13)
-                videoBuffer.removeFirst(13)
+                videoBuffer = Data(videoBuffer.dropFirst(13))
                 handleOK(ok)
                 continue
             }
@@ -812,7 +812,7 @@ final class KoveOutput {
                 let frame = videoBuffer.prefix(12 + length)
                 let function = frame[3]
                 let payload = frame.subdata(in: 12 ..< 12 + length)
-                videoBuffer.removeFirst(12 + length)
+                videoBuffer = Data(videoBuffer.dropFirst(12 + length))
                 if function == 0x0F {
                     logHeartbeat(payload)
                 } else if payload.count >= 13, payload[0] == 0x4F, payload[1] == 0x4B {
@@ -820,7 +820,7 @@ final class KoveOutput {
                 }
                 continue
             }
-            if videoBuffer.count > 64 { videoBuffer.removeFirst() } else { return }
+            if videoBuffer.count > 64 { videoBuffer = Data(videoBuffer.dropFirst()) } else { return }
         }
     }
 
