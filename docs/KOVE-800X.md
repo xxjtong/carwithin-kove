@@ -133,6 +133,8 @@ zip -qry CarWithin-KOVE-unsigned.ipa Payload
 
 ## 5. 协议文档
 
+全部逆向/方案资料索引见 [docs/kove/reference/index.md](kove/reference/index.md)（已脱敏）。
+
 完整协议（帧格式、11111/11113、OK 参数、时序、H.264 参数、Python 发送端）见：
 
 - [docs/kove/protocol.md](kove/protocol.md)
