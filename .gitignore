@@ -1,39 +1,24 @@
-# Local authentication, credentials and personal configuration
-.local/
-mfi/
-offline-mfi/
-IdentityImport/
-.env
-.env.*
-!.env.example
-*.p12
-*.p8
-*.pk8
+# Build output
+build/
+DerivedData/
+Payload/
+*.ipa
+*.xcarchive
+
+# Signing / accessory identity
 *.p7b
 *.cer
-*.pem
-*.key
 *.x963
 *.mobileprovision
-*.provisionprofile
-# Build output and caches
-.build/
-.build-cache/
-.swiftpm/
-build/
-build-*/
-DerivedData/
-*.app/
-*.ipa
-*.xcarchive/
-*.dSYM/
-*.log
-__pycache__/
-*.pyc
-# Xcode / macOS user state
-**/xcuserdata/
-*.xcuserstate
+*.p12
+
+# Captures / evidence
+*.pcap
+*.pcapng
+*.pklg
+*.h264
+*.h265
+*.mp4
+
+# macOS
 .DS_Store
-# Local analysis artifacts
-analysis/
-reference/
