@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import CoreGraphics
+import CoreLocation
 
 /// All listener/session state is confined to queue. UI callbacks are always main-thread.
 final class NativeReceiver {
@@ -64,6 +65,7 @@ final class NativeReceiver {
     private let cfmoto5 = CfmotoOutput(name: "cfmoto5")
     private let cfmoto62 = CfmotoOutput(name: "cfmoto62")
     private let kove = KoveOutput()
+    private let koveWeather = KoveWeatherProvider()
     var onCfmotoState: ((String) -> Void)?
     private let tailing = TailingOutput()
     var onTailingState: ((String) -> Void)?
@@ -152,6 +154,7 @@ final class NativeReceiver {
                 self.kove.start(targetAddress: "192.168.13.1",
                                 onLog: { [weak self] in self?.log($0) },
                                 requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "凯越解码恢复") })
+                self.koveWeather.start { [weak self] data in self?.kove.updateWeather(data) }
             }
             if let target = configuration.ninebotAddress {
                 self.ninebot.start(localAddress: configuration.address, targetAddress: target, mode: configuration.ninebotMode,
@@ -377,6 +380,7 @@ final class NativeReceiver {
         cfmoto5.stop()
         cfmoto62.stop()
         kove.stop()
+        koveWeather.stop()
         tailing.stop()
         carLink.stop()
         #if DEBUG
@@ -607,6 +611,7 @@ final class KoveOutput {
     private var onLog: ((String) -> Void)?
     private var requestKeyframe: (() -> Void)?
     private var lastHeartbeatLog = DispatchTime.now()
+    private var latestWeather: [String: Any]?
 
     func start(targetAddress: String, onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void) {
         queue.async { [weak self] in
@@ -627,6 +632,16 @@ final class KoveOutput {
         queue.async { [weak self] in
             guard let self, self.running, self.videoReady else { return }
             self.sendVideo(data)
+        }
+    }
+
+    func updateWeather(_ data: [String: Any]) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.latestWeather = data
+            if self.control != nil {
+                self.sendEY(["fun": "weather", "data": data])
+            }
         }
     }
 
@@ -655,11 +670,10 @@ final class KoveOutput {
             switch state {
             case .ready:
                 self.log("凯越：11113 控制通道已连接")
-                self.sendEY(["fun": "weather", "data": [
-                    "currentTemp": "20", "highTemp": "20", "lowTemp": "10",
-                    "humidity": "50", "weather": "晴"
-                ]])
                 self.sendEY(["fun": "activate", "type": "1"])
+                if let weather = self.latestWeather {
+                    self.sendEY(["fun": "weather", "data": weather])
+                }
                 self.receiveControl(c)
             case .failed(let error):
                 self.log("凯越：11113 连接失败 \(error.localizedDescription)")
@@ -864,5 +878,122 @@ final class KoveOutput {
     private func u32be(_ data: Data, _ offset: Int) -> UInt32 {
         (UInt32(data[offset]) << 24) | (UInt32(data[offset + 1]) << 16) |
         (UInt32(data[offset + 2]) << 8) | UInt32(data[offset + 3])
+    }
+}
+
+// MARK: - 凯越天气/海拔（每分钟刷新）
+
+final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
+    private var manager: CLLocationManager?
+    private var timer: DispatchSourceTimer?
+    private let queue = DispatchQueue(label: "CarWithin.kove.weather")
+    private var location: CLLocation?
+    private var latest: [String: Any]?
+    private var onUpdate: (([String: Any]) -> Void)?
+    private var fetching = false
+    private var lastFetch = Date.distantPast
+
+    func start(onUpdate: @escaping ([String: Any]) -> Void) {
+        self.onUpdate = onUpdate
+        DispatchQueue.main.async {
+            let m = CLLocationManager()
+            m.delegate = self
+            m.desiredAccuracy = kCLLocationAccuracyBest
+            m.requestWhenInUseAuthorization()
+            m.startUpdatingLocation()
+            self.manager = m
+        }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 2, repeating: 60)
+        t.setEventHandler { [weak self] in self?.refresh(force: false) }
+        t.resume()
+        timer = t
+    }
+
+    func stop() {
+        timer?.cancel(); timer = nil
+        onUpdate = nil
+        DispatchQueue.main.async {
+            self.manager?.stopUpdatingLocation()
+            self.manager = nil
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        if status == .authorizedWhenInUse || status == .authorizedAlways {
+            manager.startUpdatingLocation()
+            queue.async { self.refresh(force: true) }
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let loc = locations.last else { return }
+        queue.async {
+            self.location = loc
+            self.emitAltitude()
+            self.refresh(force: false)
+        }
+    }
+
+    private func emitAltitude() {
+        guard let loc = location, let onUpdate else { return }
+        var data = latest ?? [:]
+        data["altitude"] = String(Int(loc.altitude.rounded()))
+        onUpdate(data)
+    }
+
+    private func refresh(force: Bool) {
+        guard let loc = location else { return }
+        if fetching { return }
+        if !force, Date().timeIntervalSince(lastFetch) < 55 { return }
+        fetching = true
+        lastFetch = Date()
+        var comps = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
+        comps.queryItems = [
+            URLQueryItem(name: "latitude", value: String(format: "%.4f", loc.coordinate.latitude)),
+            URLQueryItem(name: "longitude", value: String(format: "%.4f", loc.coordinate.longitude)),
+            URLQueryItem(name: "current", value: "temperature_2m,relative_humidity_2m,weather_code"),
+            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min"),
+            URLQueryItem(name: "timezone", value: "auto")
+        ]
+        var request = URLRequest(url: comps.url!)
+        request.timeoutInterval = 10
+        URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+            guard let self else { return }
+            var weather: [String: Any] = [:]
+            if let data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let current = obj["current"] as? [String: Any] ?? [:]
+                let daily = obj["daily"] as? [String: Any] ?? [:]
+                if let n = current["temperature_2m"] as? NSNumber { weather["currentTemp"] = String(n.intValue) }
+                if let n = current["relative_humidity_2m"] as? NSNumber { weather["humidity"] = String(n.intValue) }
+                if let n = current["weather_code"] as? NSNumber { weather["weather"] = Self.weatherText(n.intValue) }
+                if let highs = daily["temperature_2m_max"] as? [Double], let h = highs.first { weather["highTemp"] = String(Int(h.rounded())) }
+                if let lows = daily["temperature_2m_min"] as? [Double], let l = lows.first { weather["lowTemp"] = String(Int(l.rounded())) }
+            }
+            if let loc = self.location { weather["altitude"] = String(Int(loc.altitude.rounded())) }
+            if weather["currentTemp"] == nil { weather["currentTemp"] = "20"; weather["weather"] = "晴" }
+            self.queue.async {
+                self.latest = weather
+                self.onUpdate?(weather)
+                self.fetching = false
+            }
+        }.resume()
+    }
+
+    private static func weatherText(_ code: Int) -> String {
+        switch code {
+        case 0: return "晴"
+        case 1, 2: return "多云"
+        case 3: return "阴"
+        case 45, 48: return "雾"
+        case 51, 53, 55, 56, 57: return "毛毛雨"
+        case 61, 63, 65, 66, 67: return "雨"
+        case 71, 73, 75, 77: return "雪"
+        case 80, 81, 82: return "阵雨"
+        case 85, 86: return "阵雪"
+        case 95, 96, 99: return "雷雨"
+        default: return "多云"
+        }
     }
 }

@@ -36,7 +36,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>CarWithin 需要访问本地网络，以接收 CarPlay 音视频，并在你选择时把画面或声音发送给局域网接收设备。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>CarWithin 仅使用定位权限读取当前 Wi-Fi 名称，不会收集位置坐标。</string>
+	<string>CarWithin 使用定位权限读取当前 Wi-Fi 名称、海拔，并获取本地天气。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>仅在你选择保存收款码时，将图片添加到相册，不读取相册内容。</string>
 	<key>NSMicrophoneUsageDescription</key>
