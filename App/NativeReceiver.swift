@@ -600,6 +600,7 @@ final class NativeReceiver {
 final class KoveOutput {
     private let queue = DispatchQueue(label: "CarWithin.kove", qos: .userInitiated)
     private var control: NWConnection?
+    private var controlReady = false
     private var video: NWConnection?
     private var controlBuffer = Data()
     private var videoBuffer = Data()
@@ -639,8 +640,11 @@ final class KoveOutput {
         queue.async { [weak self] in
             guard let self else { return }
             self.latestWeather = data
-            if self.control != nil {
+            if self.controlReady {
                 self.sendEY(["fun": "weather", "data": data])
+            } else if self.control == nil {
+                self.log("凯越：11113 已断开，重连后发送天气/海拔")
+                self.startControl()
             }
         }
     }
@@ -652,6 +656,7 @@ final class KoveOutput {
     private func stopLocked(notify: Bool) {
         running = false
         videoReady = false
+        controlReady = false
         control?.cancel()
         video?.cancel()
         control = nil
@@ -662,6 +667,7 @@ final class KoveOutput {
     }
 
     private func startControl() {
+        guard control == nil else { return }
         guard let port = NWEndpoint.Port(rawValue: 11113) else { return }
         let c = NWConnection(host: NWEndpoint.Host(target), port: port, using: .tcp)
         control = c
@@ -669,6 +675,7 @@ final class KoveOutput {
             guard let self, let c, self.control === c else { return }
             switch state {
             case .ready:
+                self.controlReady = true
                 self.log("凯越：11113 控制通道已连接")
                 self.sendEY(["fun": "activate", "type": "1"])
                 if let weather = self.latestWeather {
@@ -677,8 +684,10 @@ final class KoveOutput {
                 self.receiveControl(c)
             case .failed(let error):
                 self.log("凯越：11113 连接失败 \(error.localizedDescription)")
+                self.controlReady = false
                 self.control = nil
             case .cancelled:
+                self.controlReady = false
                 if self.control === c { self.control = nil }
             default:
                 break
@@ -904,8 +913,8 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             self.manager = m
         }
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 2, repeating: 60)
-        t.setEventHandler { [weak self] in self?.refresh(force: false) }
+        t.schedule(deadline: .now() + 2, repeating: 10)
+        t.setEventHandler { [weak self] in self?.tick() }
         t.resume()
         timer = t
     }
@@ -931,16 +940,16 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         guard let loc = locations.last else { return }
         queue.async {
             self.location = loc
-            self.emitAltitude()
-            self.refresh(force: false)
+            self.tick()
         }
     }
 
-    private func emitAltitude() {
-        guard let loc = location, let onUpdate else { return }
+    private func tick() {
+        guard let onUpdate else { return }
         var data = latest ?? [:]
-        data["altitude"] = String(Int(loc.altitude.rounded()))
-        onUpdate(data)
+        if let loc = location { data["altitude"] = String(Int(loc.altitude.rounded())) }
+        if !data.isEmpty { onUpdate(data) }
+        refresh(force: false)
     }
 
     private func refresh(force: Bool) {
@@ -953,8 +962,8 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         comps.queryItems = [
             URLQueryItem(name: "latitude", value: String(format: "%.4f", loc.coordinate.latitude)),
             URLQueryItem(name: "longitude", value: String(format: "%.4f", loc.coordinate.longitude)),
-            URLQueryItem(name: "current", value: "temperature_2m,relative_humidity_2m,weather_code"),
-            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min"),
+            URLQueryItem(name: "current", value: "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m"),
+            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max"),
             URLQueryItem(name: "timezone", value: "auto")
         ]
         var request = URLRequest(url: comps.url!)
@@ -970,6 +979,18 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
                 if let n = current["weather_code"] as? NSNumber { weather["weather"] = Self.weatherText(n.intValue) }
                 if let highs = daily["temperature_2m_max"] as? [Double], let h = highs.first { weather["highTemp"] = String(Int(h.rounded())) }
                 if let lows = daily["temperature_2m_min"] as? [Double], let l = lows.first { weather["lowTemp"] = String(Int(l.rounded())) }
+                if let n = current["weather_code"] as? NSNumber { weather["code"] = String(n.intValue) }
+                if let n = current["wind_speed_10m"] as? NSNumber, let d = current["wind_direction_10m"] as? NSNumber {
+                    weather["wind"] = "\(Int(d.intValue))° \(Int(n.intValue))km/h"
+                }
+                if let u = daily["uv_index_max"] as? [Double], let first = u.first { weather["uv"] = String(Int(first.rounded())) }
+                if let sun = daily["sunrise"] as? [String], let first = sun.first { weather["sunrise"] = String(first.suffix(5)) }
+                if let sun = daily["sunset"] as? [String], let first = sun.first { weather["sunset"] = String(first.suffix(5)) }
+                let now = Date()
+                let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "zh_CN")
+                let tf = DateFormatter(); tf.dateFormat = "HH:mm"; tf.locale = Locale(identifier: "zh_CN")
+                let wf = DateFormatter(); wf.dateFormat = "EEEE"; wf.locale = Locale(identifier: "zh_CN")
+                weather["pubDate"] = ["date": df.string(from: now), "time": tf.string(from: now), "week": wf.string(from: now)]
             }
             if let loc = self.location { weather["altitude"] = String(Int(loc.altitude.rounded())) }
             if weather["currentTemp"] == nil { weather["currentTemp"] = "20"; weather["weather"] = "晴" }
