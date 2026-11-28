@@ -17,6 +17,7 @@
 | [plan-a-troubleshooting.md](plan-a-troubleshooting.md) | 方案 A 故障排查 |
 | [plan-a-checklist.csv](plan-a-checklist.csv) | 方案 A 验证清单 |
 | [quick-guide.html](quick-guide.html) | iPhone 一页式快速指引（脱敏版） |
+| [10-track-data-analysis.md](10-track-data-analysis.md) | 机车轨迹点获取分析：API、登录、坐标系统、导出脚本 |
 
 ## 未收录的文件
 
