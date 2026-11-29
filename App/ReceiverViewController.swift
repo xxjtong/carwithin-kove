@@ -204,6 +204,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let tailingCard = UIStackView()
     private let tailingCardStatus = UILabel()
     private let tailingAddressField = UITextField()
+    private let koveCanvasWidthField = UITextField()
+    private let koveCanvasHeightField = UITextField()
+    private let koveSafeHeightField = UITextField()
+    private let koveSafePreset = ChoiceMenu(items: ["完整 800", "770", "自定义"])
+    private let koveWeatherSwitch = UISwitch()
+    private let koveWarningLabel = UILabel()
     private let tailingStatus = StatusLabel()
     private func updateTailingStatus(_ message: String) {
         tailingStatus.text = message; tailingCardStatus.text = message
@@ -890,7 +896,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func planDisplay(for screen: CarScreen?) -> DisplayPlan {
         if outputMode == .kove {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
-            return DisplayPlan(width: 592, height: 800, fps: 30, codec: .h264, iconWidthMM: icon)
+            let size = koveCanvasSize()
+            return DisplayPlan(width: size.0, height: size.1, fps: 30, codec: .h264, iconWidthMM: icon)
         }
         if let cfmoto = cfmotoProfile {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
@@ -1198,6 +1205,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         config.width = plan.width; config.height = plan.height
         config.maxFPS = plan.fps; config.videoCodec = plan.codec
         config.koveEnabled = outputMode == .kove
+        if outputMode == .kove {
+            let size = koveCanvasSize()
+            config.koveCanvasWidth = size.0
+            config.koveCanvasHeight = size.1
+            config.koveSafeHeight = koveSafeHeightValue()
+            config.koveWeatherEnabled = koveWeatherSwitch.isOn
+        }
         config.widthPhysicalMM = plan.iconWidthMM
         config.browserPerformance = selectedPerformance
         config.showTouches = showTouchesSwitch.isOn
@@ -2105,6 +2119,7 @@ extension ReceiverViewController {
         let migratedOutput = previousOutput.map { $0 == 1 ? HeadUnitOutput.carLife : .browser } ?? legacyOutput
         headUnitOutput.selectedSegmentIndex = (savedOutput.flatMap(HeadUnitOutput.init(rawValue:)) ?? migratedOutput).menuIndex
         headUnitOutput.addTarget(self, action: #selector(headUnitOutputChanged), for: .valueChanged)
+        configureKoveSettings()
         for (field, key) in [(zeehoAddressField, "zeehoAddress"), (zeehoSEPlusAddressField, "zeehoSEPlusAddress")] {
             field.text = defaults.string(forKey: key) ?? "192.168.0.1"
             field.keyboardType = .decimalPad
@@ -2797,6 +2812,134 @@ extension ReceiverViewController {
         }
     }
 
+
+    // MARK: 凯越输出设置
+
+    private func koveInt(_ field: UITextField, default fallback: Int) -> Int {
+        Int((field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) ?? fallback
+    }
+    private func koveCanvasSize() -> (width: Int, height: Int) {
+        let w = min(2560, max(320, koveInt(koveCanvasWidthField, default: 592)))
+        let h = min(2560, max(320, koveInt(koveCanvasHeightField, default: 800)))
+        return (w & ~1, h & ~1)
+    }
+    private func koveSafeHeightValue() -> Int {
+        let canvas = koveCanvasSize()
+        return min(canvas.height, max(240, koveInt(koveSafeHeightField, default: min(770, canvas.height))))
+    }
+    private func configureKoveSettings() {
+        let defaults = UserDefaults.standard
+        koveCanvasWidthField.text = String(defaults.object(forKey: "koveCanvasWidth") as? Int ?? 592)
+        koveCanvasHeightField.text = String(defaults.object(forKey: "koveCanvasHeight") as? Int ?? 800)
+        koveSafeHeightField.text = String(defaults.object(forKey: "koveSafeHeight") as? Int ?? 770)
+        koveWeatherSwitch.isOn = defaults.object(forKey: "koveWeatherEnabled") as? Bool ?? true
+        for field in [koveCanvasWidthField, koveCanvasHeightField, koveSafeHeightField] {
+            field.keyboardType = .numberPad
+            field.addTarget(self, action: #selector(koveSettingsChanged), for: .editingDidEnd)
+        }
+        koveSafePreset.addTarget(self, action: #selector(koveSafePresetChanged), for: .valueChanged)
+        koveWeatherSwitch.addTarget(self, action: #selector(koveWeatherChanged), for: .valueChanged)
+        koveWarningLabel.font = .preferredFont(forTextStyle: .footnote)
+        koveWarningLabel.textColor = .systemOrange
+        koveWarningLabel.numberOfLines = 0
+        let safe = koveSafeHeightValue()
+        koveSafePreset.selectedSegmentIndex = safe == 800 ? 0 : (safe == 770 ? 1 : 2)
+        koveSafeHeightField.isEnabled = koveSafePreset.selectedSegmentIndex == 2
+        updateKoveWarning()
+    }
+    private func updateKoveWarning() {
+        let size = koveCanvasSize()
+        let safe = koveSafeHeightValue()
+        if size.width != 592 || size.height != 800 {
+            koveWarningLabel.text = CWL("⚠ 凯越 800X 应保持 592×800；改动画布可能与车机 OK 不一致，出现拉伸/裁切。")
+        } else if safe != 770 {
+            koveWarningLabel.text = CWL("安全区高 {1}；车机底部状态栏约 30px，推荐 770。", [String(describing: safe)])
+        } else {
+            koveWarningLabel.text = CWL("画布 592×800，CarPlay 可视区 592×770。")
+        }
+    }
+    @objc private func koveSafePresetChanged() {
+        switch koveSafePreset.selectedSegmentIndex {
+        case 0: koveSafeHeightField.text = String(koveCanvasSize().height)
+        case 1: koveSafeHeightField.text = String(min(770, koveCanvasSize().height))
+        default: break
+        }
+        koveSafeHeightField.isEnabled = koveSafePreset.selectedSegmentIndex == 2
+        saveKoveSettings()
+    }
+    @objc private func koveSettingsChanged() { saveKoveSettings() }
+    @objc private func koveWeatherChanged() {
+        UserDefaults.standard.set(koveWeatherSwitch.isOn, forKey: "koveWeatherEnabled")
+        if running { statusLabel.text = CWL("天气/海拔开关将在重启 CarPlay 后生效。") }
+        reloadVisibleSettings()
+    }
+    private func saveKoveSettings() {
+        let size = koveCanvasSize()
+        let safe = koveSafeHeightValue()
+        koveCanvasWidthField.text = String(size.width)
+        koveCanvasHeightField.text = String(size.height)
+        koveSafeHeightField.text = String(safe)
+        koveSafePreset.selectedSegmentIndex = safe == 800 ? 0 : (safe == 770 ? 1 : 2)
+        koveSafeHeightField.isEnabled = koveSafePreset.selectedSegmentIndex == 2
+        let defaults = UserDefaults.standard
+        defaults.set(size.width, forKey: "koveCanvasWidth")
+        defaults.set(size.height, forKey: "koveCanvasHeight")
+        defaults.set(safe, forKey: "koveSafeHeight")
+        defaults.set(koveWeatherSwitch.isOn, forKey: "koveWeatherEnabled")
+        updateKoveWarning()
+        if running {
+            statusLabel.text = CWL("凯越输出设置已保存；重启 CarPlay 后生效。")
+        } else {
+            updateVideoAspect()
+        }
+        reloadVisibleSettings()
+    }
+    private func koveOutputSections() -> [SettingsSection] {
+        let size = koveCanvasSize()
+        let safe = koveSafeHeightValue()
+        return [
+            SettingsSection(CWL("画面"), footer: CWL("编码画布必须与车机 OK 参数一致；CarPlay 安全区只影响系统 UI 的可用高度。"), [
+                .field(CWL("编码画布宽"), koveCanvasWidthField, placeholder: "592"),
+                .field(CWL("编码画布高"), koveCanvasHeightField, placeholder: "800"),
+                .note(koveWarningLabel),
+                .control(CWL("CarPlay 安全区"), koveSafePreset),
+                .field(CWL("安全区高"), koveSafeHeightField, placeholder: "770"),
+                .info(CWL("CarPlay 可视区"), "\(size.width)×\(safe)")
+            ]),
+            SettingsSection(CWL("天气/海拔"), footer: CWL("连接车机后每 10 秒发送一次天气/海拔；关闭后不再发送。"), [
+                .control(CWL("每 10 秒刷新"), koveWeatherSwitch)
+            ]),
+            SettingsSection(CWL("工具"), [
+                .page(CWL("查看日志"), icon: ("doc.text.magnifyingglass", .systemBlue)) { [unowned self] in self.logPage() },
+                .action(CWL("导出日志"), icon: ("square.and.arrow.up", .systemTeal)) { [unowned self] in self.exportLog() },
+                .action(CWL("显示测试图"), icon: ("rectangle.grid.2x2", .systemPurple)) { [unowned self] in self.showKoveTestPattern() },
+                .action(CWL("恢复默认"), icon: ("arrow.counterclockwise", .systemOrange), destructive: true) { [unowned self] in self.restoreKoveDefaults() }
+            ])
+        ]
+    }
+    private func showKoveTestPattern() {
+        guard running else { alert(CWL("请先启动 CarPlay"), CWL("测试图需要车机已连接并收到 OK 参数。")); return }
+        receiver.showKoveTestPattern()
+        statusLabel.text = CWL("已发送 10 秒测试图：592×800，安全区 770。")
+    }
+    private func exportLog() {
+        let text = lines.joined(separator: "\n")
+        guard !text.isEmpty else { alert(CWL("暂无日志"), CWL("启动一次 CarPlay 后再导出。")); return }
+        let controller = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        if let popover = controller.popoverPresentationController { popover.sourceView = view; popover.sourceRect = view.bounds }
+        present(controller, animated: true)
+    }
+    private func restoreKoveDefaults() {
+        koveCanvasWidthField.text = "592"
+        koveCanvasHeightField.text = "800"
+        koveSafeHeightField.text = "770"
+        koveSafePreset.selectedSegmentIndex = 1
+        koveSafeHeightField.isEnabled = false
+        koveWeatherSwitch.isOn = true
+        saveKoveSettings()
+        alert(CWL("已恢复默认"), running ? CWL("重启 CarPlay 后使用 592×800 / 可视区 592×770。") : CWL("画布 592×800，CarPlay 可视区 592×770。"))
+    }
+
     // MARK: 输出方式
 
     fileprivate func headUnitPage() -> SettingsPageController {
@@ -2806,7 +2949,7 @@ extension ReceiverViewController {
             case .carLife: return carLifeOutputSections()
             case .airPlay: return airPlayOutputSections()
             case .tailing: return tailingOutputSections()
-            case .kove: return []
+            case .kove: return koveOutputSections()
             case .zeeho, .zeehoSEPlus, .zeehoAE2:
                 let name = outputMode == .zeehoAE2 ? "极核 AE2 Pro 5 寸" : outputMode == .zeehoSEPlus ? "极核 AE4 SE+ 升级版 5/5.5 寸" : CWL("极核 AE4 MAX2+ 6.2 寸")
                 var rows: [SettingsRow] = []
