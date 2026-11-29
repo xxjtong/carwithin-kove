@@ -2862,9 +2862,12 @@ extension ReceiverViewController {
         switch koveSafePreset.selectedSegmentIndex {
         case 0: koveSafeHeightField.text = String(koveCanvasSize().height)
         case 1: koveSafeHeightField.text = String(min(770, koveCanvasSize().height))
-        default: break
+        default:
+            // 自定义：先让用户输入，不立即按 770 回弹到预设。
+            koveSafeHeightField.isEnabled = true
+            return
         }
-        koveSafeHeightField.isEnabled = koveSafePreset.selectedSegmentIndex == 2
+        koveSafeHeightField.isEnabled = false
         saveKoveSettings()
     }
     @objc private func koveSettingsChanged() { saveKoveSettings() }
@@ -2875,12 +2878,15 @@ extension ReceiverViewController {
     }
     private func saveKoveSettings() {
         let size = koveCanvasSize()
+        var preset = koveSafePreset.selectedSegmentIndex
+        if preset == 0 { koveSafeHeightField.text = String(size.height) }
+        if preset == 1 { koveSafeHeightField.text = String(min(770, size.height)) }
         let safe = koveSafeHeightValue()
         koveCanvasWidthField.text = String(size.width)
         koveCanvasHeightField.text = String(size.height)
         koveSafeHeightField.text = String(safe)
-        koveSafePreset.selectedSegmentIndex = safe == 800 ? 0 : (safe == 770 ? 1 : 2)
-        koveSafeHeightField.isEnabled = koveSafePreset.selectedSegmentIndex == 2
+        koveSafePreset.selectedSegmentIndex = preset
+        koveSafeHeightField.isEnabled = preset == 2
         let defaults = UserDefaults.standard
         defaults.set(size.width, forKey: "koveCanvasWidth")
         defaults.set(size.height, forKey: "koveCanvasHeight")
@@ -2918,7 +2924,7 @@ extension ReceiverViewController {
         ]
     }
     private func showKoveTestPattern() {
-        guard running else { alert(CWL("请先启动 CarPlay"), CWL("测试图需要车机已连接并收到 OK 参数。")); return }
+        guard running, outputMode == .kove else { alert(CWL("请先启动凯越输出"), CWL("测试图需要车机已连接并收到 OK 参数。")); return }
         receiver.showKoveTestPattern()
         statusLabel.text = CWL("已发送 10 秒测试图：592×800，安全区 770。")
     }
