@@ -110,6 +110,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var screenAdaptation: DispatchWorkItem?
     /// Automatic restarts for lighter settings in this connection; at most two.
     private var autoRestarts = 0
+    private var koveAutoStartInFlight = false
+    private var koveAutoStartSuppressed = false
+    private var koveAutoStartLastAttempt = Date.distantPast
+    private var koveAutoStopFailures = 0
+    private var koveNetworkTimer: Timer?
     /// 0 = normal, 1 = 30 FPS, 2 = also at most 720p. Raised by CWL("自动重启") when a browser keeps hitching.
     private var lightLevel = 0
     private var restartingAutomatically = false
@@ -209,6 +214,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let koveSafeHeightField = UITextField()
     private let koveSafePreset = ChoiceMenu(items: ["完整 800", "770", "自定义"])
     private let koveWeatherSwitch = UISwitch()
+    private let koveAutoStartSwitch = UISwitch()
+    private let koveAutoStopSwitch = UISwitch()
     private let koveWarningLabel = UILabel()
     private let tailingStatus = StatusLabel()
     private func updateTailingStatus(_ message: String) {
@@ -806,8 +813,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             refreshScreenMenu()
         }
         #endif
-        wifiPathMonitor.pathUpdateHandler = { [weak self] _ in
-            DispatchQueue.main.async { self?.refreshNetworkAddresses() }
+        wifiPathMonitor.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.refreshNetworkAddresses()
+                if path.status == .satisfied {
+                    self.attemptKoveAutoStart(reason: "Wi-Fi 已连接")
+                } else {
+                    self.koveAutoStartSuppressed = false
+                    self.koveAutoStopFailures = 0
+                    self.stopKoveForNetworkLossIfNeeded()
+                }
+            }
         }
         wifiPathMonitor.start(queue: DispatchQueue(label: "CarWithin.wifiPath"))
         loadIdentity()
@@ -829,10 +846,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         updateTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.checkForUpdates(manual: false)
         }
+        koveNetworkTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.checkKoveNetworkWhileRunning()
+        }
     }
     deinit {
         wifiPathMonitor.cancel()
         networkStartupTask?.cancel()
+        koveNetworkTimer?.invalidate()
+        updateTimer?.invalidate()
     }
 
     /// Presets are listed on their own settings page; refresh it if it is open.
@@ -1559,7 +1581,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
     @objc private func toggleReceiver() {
-        if running || waitingForNetwork { stop(); return }
+        if running || waitingForNetwork { koveAutoStartSuppressed = true; stop(); return }
         if !restartingAutomatically { networkRestartCount = 0 }
         clearStartupHint()
         updateCheckTask?.cancel()
@@ -1904,6 +1926,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         resumeLocalVideo()
         pictureInPicture.sourceMayBeReady()
         if running, keepAliveSwitch.isOn { keepAlive.start() }
+        if !running, koveAutoStartSwitch.isOn {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.attemptKoveAutoStart(reason: "App 回到前台")
+            }
+        }
         if let reason = pendingRestartReason {
             pendingRestartReason = nil
             restartCarPlay(reason: reason, forPerformance: true)
@@ -2833,12 +2860,16 @@ extension ReceiverViewController {
         koveCanvasHeightField.text = String(defaults.object(forKey: "koveCanvasHeight") as? Int ?? 800)
         koveSafeHeightField.text = String(defaults.object(forKey: "koveSafeHeight") as? Int ?? 770)
         koveWeatherSwitch.isOn = defaults.object(forKey: "koveWeatherEnabled") as? Bool ?? true
+        koveAutoStartSwitch.isOn = defaults.object(forKey: "koveAutoStart") as? Bool ?? false
+        koveAutoStopSwitch.isOn = defaults.object(forKey: "koveAutoStop") as? Bool ?? false
         for field in [koveCanvasWidthField, koveCanvasHeightField, koveSafeHeightField] {
             field.keyboardType = .numberPad
             field.addTarget(self, action: #selector(koveSettingsChanged), for: .editingDidEnd)
         }
         koveSafePreset.addTarget(self, action: #selector(koveSafePresetChanged), for: .valueChanged)
         koveWeatherSwitch.addTarget(self, action: #selector(koveWeatherChanged), for: .valueChanged)
+        koveAutoStartSwitch.addTarget(self, action: #selector(koveAutoStartChanged), for: .valueChanged)
+        koveAutoStopSwitch.addTarget(self, action: #selector(koveAutoStopChanged), for: .valueChanged)
         koveWarningLabel.font = .preferredFont(forTextStyle: .footnote)
         koveWarningLabel.textColor = .systemOrange
         koveWarningLabel.numberOfLines = 0
@@ -2892,6 +2923,8 @@ extension ReceiverViewController {
         defaults.set(size.height, forKey: "koveCanvasHeight")
         defaults.set(safe, forKey: "koveSafeHeight")
         defaults.set(koveWeatherSwitch.isOn, forKey: "koveWeatherEnabled")
+        defaults.set(koveAutoStartSwitch.isOn, forKey: "koveAutoStart")
+        defaults.set(koveAutoStopSwitch.isOn, forKey: "koveAutoStop")
         updateKoveWarning()
         if running {
             statusLabel.text = CWL("凯越输出设置已保存；重启 CarPlay 后生效。")
@@ -2900,6 +2933,102 @@ extension ReceiverViewController {
         }
         reloadVisibleSettings()
     }
+
+    // MARK: 凯越自动化
+
+    @objc private func koveAutoStartChanged() {
+        saveKoveSettings()
+        if koveAutoStartSwitch.isOn {
+            koveAutoStartSuppressed = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.attemptKoveAutoStart(reason: "自动启动开关打开")
+            }
+        }
+    }
+    @objc private func koveAutoStopChanged() {
+        saveKoveSettings()
+        if !koveAutoStopSwitch.isOn { koveAutoStopFailures = 0 }
+    }
+    private func isKoveSubnet() -> Bool {
+        guard let ip = ReceiverConfiguration.wifiIPv4Address() else { return false }
+        return ip.hasPrefix("192.168.13.")
+    }
+    private func attemptKoveAutoStart(reason: String) {
+        guard koveAutoStartSwitch.isOn, outputMode == .kove, modeControl.selectedSegmentIndex == 1,
+              !running, !waitingForNetwork, !koveAutoStartInFlight, !koveAutoStartSuppressed,
+              UIApplication.shared.applicationState == .active, identity != nil,
+              Date().timeIntervalSince(koveAutoStartLastAttempt) >= 3,
+              isKoveSubnet() else { return }
+        koveAutoStartLastAttempt = Date()
+        koveAutoStartInFlight = true
+        log(CWL("自动启动：检测到 192.168.13.x（{1}），探测车机…", [String(describing: reason)]))
+        probeKove { [weak self] reachable in
+            guard let self else { return }
+            self.koveAutoStartInFlight = false
+            guard reachable else {
+                self.log(CWL("自动启动：11113 无响应，先不启动"))
+                return
+            }
+            guard self.koveAutoStartSwitch.isOn, !self.koveAutoStartSuppressed,
+                  !self.running, !self.waitingForNetwork,
+                  self.outputMode == .kove, self.modeControl.selectedSegmentIndex == 1 else { return }
+            self.loadWiFiPassword()
+            if self.needsNetworkDetails, !self.openNetworkSwitch.isOn,
+               (self.passwordField.text ?? "").isEmpty {
+                self.log(CWL("自动启动跳过：没有可用的 Wi-Fi 密码"))
+                return
+            }
+            self.log(CWL("自动启动：车机 Wi-Fi 已确认，启动本机 CarPlay"))
+            self.toggleReceiver()
+        }
+    }
+    private func probeKove(timeout: TimeInterval = 1.5, completion: @escaping (Bool) -> Void) {
+        guard let port = NWEndpoint.Port(rawValue: 11113) else { completion(false); return }
+        let connection = NWConnection(host: NWEndpoint.Host("192.168.13.1"), port: port, using: .tcp)
+        let lock = NSLock()
+        var finished = false
+        func finish(_ ok: Bool) {
+            lock.lock()
+            if finished { lock.unlock(); return }
+            finished = true
+            lock.unlock()
+            connection.cancel()
+            DispatchQueue.main.async { completion(ok) }
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: finish(true)
+            case .failed, .cancelled: finish(false)
+            default: break
+            }
+        }
+        connection.start(queue: DispatchQueue(label: "CarWithin.koveProbe"))
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(false) }
+    }
+    private func stopKoveForNetworkLossIfNeeded() {
+        guard running, outputMode == .kove, modeControl.selectedSegmentIndex == 1,
+              koveAutoStopSwitch.isOn else { return }
+        log(CWL("自动停止：车机 Wi-Fi 已断开"))
+        stop()
+    }
+    private func checkKoveNetworkWhileRunning() {
+        guard running, outputMode == .kove, modeControl.selectedSegmentIndex == 1,
+              koveAutoStopSwitch.isOn else {
+            koveAutoStopFailures = 0
+            return
+        }
+        if isKoveSubnet() {
+            koveAutoStopFailures = 0
+            return
+        }
+        koveAutoStopFailures += 1
+        log(CWL("自动停止检查：本机 IP 已离开 192.168.13.x（{1}/2）", [String(describing: koveAutoStopFailures)]))
+        if koveAutoStopFailures >= 2 {
+            log(CWL("自动停止：车机 Wi-Fi 已断开"))
+            stop()
+        }
+    }
+
     private func koveOutputSections() -> [SettingsSection] {
         let size = koveCanvasSize()
         let safe = koveSafeHeightValue()
@@ -2914,6 +3043,10 @@ extension ReceiverViewController {
             ]),
             SettingsSection(CWL("天气/海拔"), footer: CWL("连接车机后每 10 秒发送一次天气/海拔；关闭后不再发送。"), [
                 .control(CWL("每 10 秒刷新"), koveWeatherSwitch)
+            ]),
+            SettingsSection(CWL("自动化"), footer: CWL("仅本机 CarPlay + 凯越输出、App 在前台时生效。通过 192.168.13.x 和 11113 探测车机，不依赖 SSID。"), [
+                .control(CWL("连接车机 Wi-Fi 自动启动"), koveAutoStartSwitch),
+                .control(CWL("断开后自动停止"), koveAutoStopSwitch)
             ]),
             SettingsSection(CWL("工具"), [
                 .page(CWL("查看日志"), icon: ("doc.text.magnifyingglass", .systemBlue)) { [unowned self] in self.logPage() },
@@ -2942,6 +3075,8 @@ extension ReceiverViewController {
         koveSafePreset.selectedSegmentIndex = 1
         koveSafeHeightField.isEnabled = false
         koveWeatherSwitch.isOn = true
+        koveAutoStartSwitch.isOn = false
+        koveAutoStopSwitch.isOn = false
         saveKoveSettings()
         alert(CWL("已恢复默认"), running ? CWL("重启 CarPlay 后使用 592×800 / 可视区 592×770。") : CWL("画布 592×800，CarPlay 可视区 592×770。"))
     }
