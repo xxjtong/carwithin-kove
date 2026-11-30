@@ -821,6 +821,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                     self.attemptKoveAutoStart(reason: "Wi-Fi 已连接")
                 } else {
                     self.koveAutoStartSuppressed = false
+                    self.koveAutoStartLastAttempt = .distantPast
                     self.koveAutoStopFailures = 0
                     self.stopKoveForNetworkLossIfNeeded()
                 }
