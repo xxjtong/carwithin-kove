@@ -31,6 +31,9 @@ struct ReceiverConfiguration {
     var zeehoProfile: TailingDisplayProfile = .zeeho62
     var zeehoFrameRate: ZeehoFrameRate = .fps25
     var zeehoVideoMode: ZeehoVideoMode = .transcode
+    /// 新一代 6.2 寸（AE4i Pro+）可单独调的码率与 H.264 档位。
+    var zeehoBitrate: ZeehoBitrate = .auto
+    var zeehoEncodeProfile: ZeehoEncodeProfile = .baseline
     /// 春风仪表（MotoPlay / PXC）：手机监听 10920/10921/10922，向仪表 10930 探测。
     /// 留空表示自动取本机所在网段的网关（仪表热点一般是 .1）。
     var koveEnabled = false
@@ -40,14 +43,23 @@ struct ReceiverConfiguration {
     var koveWeatherEnabled = true
     var cfmotoAddress: String?
     var cfmotoProfile: CfmotoProfile?
+    var motorcycleProfile: MotorcycleProfile?
+    var motorcycleAddress: String?
+    var eryaVideoPort: UInt16 = 11111
+    var eryaControlPort: UInt16 = 11113
+    var motorcycleBluetoothID: UUID?
     var ninebotAddress: String?
     var ninebotMode: NinebotOutput.Mode = .fiveInch
     var tailingAddress: String?
+    var zxmotoAddress: String?
+    var zxmotoPort: UInt16 = 11111
     var tailingPhoneInfo: TailingPhoneInfo?
     var carLinkRelayAddress: String?
     static let carLinkRelayPort: UInt16 = 24890
     /// Physical width declared to the iPhone; larger values fit more (smaller) icons per page.
     var widthPhysicalMM = CarPlayInfo.defaultWidthPhysicalMM
+    /// Where CarPlay draws inside the width×height frame; the rest stays black.
+    var viewArea = DisplayViewArea.full
     var browserPerformance: BrowserPerformance = .auto
     var showTouches = false
     /// Square PNG (≤ 192 px) for the car button on the CarPlay home screen; nil hides it.
@@ -174,6 +186,19 @@ struct ReceiverConfiguration {
                 throw ConfigurationError("请输入春风仪表真实的 IPv4 地址（不能用网段地址 .0 或广播地址 .255），留空则自动取网关 .1。")
             }
         }
+        if let profile = motorcycleProfile {
+            if profile.transport == .erya && (eryaVideoPort == 0 || eryaControlPort == 0 || eryaVideoPort == eryaControlPort) {
+                throw ConfigurationError(CWL("请输入 1–65535 范围内的不同画面和控制端口。"))
+            }
+            if let ip = motorcycleAddress, !ip.isEmpty {
+                var target = in_addr()
+                guard inet_pton(AF_INET, ip, &target) == 1, ip != address,
+                      !ip.hasPrefix("127."), !ip.hasPrefix("0."), !ip.hasPrefix("169.254."),
+                      UInt32(bigEndian: target.s_addr) < 0xe0000000,
+                      !ip.hasSuffix(".0"), !ip.hasSuffix(".255") else { throw ConfigurationError(CWL("请输入有效的仪表 IPv4 地址。")) }
+            }
+            if profile.transport == .thinkerRide && motorcycleBluetoothID == nil { throw ConfigurationError(CWL("请先扫描并选择仪表蓝牙。")) }
+        }
         if let ninebotAddress {
             var target = in_addr()
             guard inet_pton(AF_INET, ninebotAddress, &target) == 1, ninebotAddress != address,
@@ -188,6 +213,16 @@ struct ReceiverConfiguration {
                   !tailingAddress.hasPrefix("127."), !tailingAddress.hasPrefix("0."),
                   UInt32(bigEndian: target.s_addr) < 0xe0000000 else {
                 throw ConfigurationError(CWL("请输入有效的台铃仪表 IPv4 地址，与本机 IP 不同。"))
+            }
+        }
+        if let zxmotoAddress, !zxmotoAddress.isEmpty {
+            var target = in_addr()
+            guard inet_pton(AF_INET, zxmotoAddress, &target) == 1, zxmotoAddress != address,
+                  !zxmotoAddress.hasPrefix("127."), !zxmotoAddress.hasPrefix("0."),
+                  !zxmotoAddress.hasPrefix("169.254."), UInt32(bigEndian: target.s_addr) < 0xe0000000,
+                  !zxmotoAddress.hasSuffix(".0"), !zxmotoAddress.hasSuffix(".255"),
+                  zxmotoPort > 0 else {
+                throw ConfigurationError(CWL("请输入 ZxMoto 仪表真实的 IPv4 地址和端口。"))
             }
         }
         if let carLinkRelayAddress {
