@@ -2,6 +2,10 @@
 
 **English** · [简体中文](README.md)
 
+> **Kove 800X fork.** This branch merges upstream `v1.0.7` and adds the KOVE 800X EY output
+> (H.264 592×800, TCP 11111/11113). Build, sign and install instructions: [docs/TOOLING.md](docs/TOOLING.md).
+> Kove guide (Chinese): [docs/KOVE-800X.md](docs/KOVE-800X.md).
+
 [![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/latest)
 
 CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarPlay directly on your iPhone for navigation and music, or send the display to a head unit, tablet, computer, or another phone on the local network. A receiving browser can send touch input back to CarPlay.

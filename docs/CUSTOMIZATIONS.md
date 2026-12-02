@@ -10,7 +10,8 @@
 > 1.0.7 合并说明：BMS 骑行记录（`ANTBMSRideRecords`、`ANTBMSSessionStatistics` 及 `ANTBMSController` 接入）
 > 已进入上游主线，本仓库直接使用上游实现；凯越 EY 输出、安全区、天气与自动启停仍为本地定制。协议细节见
 [`docs/kove/protocol.md`](kove/protocol.md)，使用说明见
-[`docs/KOVE-800X.md`](KOVE-800X.md)。
+[`docs/KOVE-800X.md`](KOVE-800X.md)，构建/签名/安装见
+[`docs/TOOLING.md`](TOOLING.md)。
 
 ---
 
@@ -43,7 +44,28 @@
 | Wi-Fi 自动启动/停止 | 已完成 | 输出设置 → 自动化 |
 | GitHub Actions 未签名 IPA | 已完成 | `.github/workflows/build.yml` |
 | 轨迹点导出 | 工具 | `Tools/kove/fetch_kove_track.py` |
+| Android 凯越输出 | 已完成 | 输出设置 → 凯越 800X 硬汉 |
 | 油耗/续航计算 | 文档 | `docs/kove/reference/10-track-data-analysis.md` |
+
+### 2.1 Android 对应实现（1.0.7-kove2）
+
+| iOS 定制 | Android 实现 | 状态 |
+|---|---|---|
+| 凯越 EY 输出 | `KoveConnection.java`，11111/11113、MIRROR_START/OK/心跳、30 帧补 0x06 | 已完成 |
+| 592×800 画布 | 编码画布设置（默认 592×800，可改 320–1200） | 已完成 |
+| 592×770 安全区 | 显示区域预设「安全区 592×770」（底部 30px） | 已完成 |
+| 天气/海拔 10 秒 | `KoveWeather.java`，字段对齐 iOS，55 秒刷新，开关可关 | 已完成 |
+| 11113 断线重连 | 下次天气更新自动重连并补发 activate | 已完成 |
+| 连车机 Wi-Fi 自动启动 | NetworkCallback + 192.168.13.x 检测，失败补查 3 次 | 已完成 |
+| 断开自动停止 | 同上，Wi-Fi 断开自动停止投送 | 已完成 |
+| 日志查看/导出 | 诊断 → 连接日志，200 条 + 系统分享导出 | 已完成 |
+| 静态测试图 | 沿用 Android 动态测试图（按当前画布编码） | 等价实现 |
+| 自定义安全区 | 显示区域四边可调 + 凯越预设 | 已完成 |
+| 恢复默认 | 恢复凯越默认设置（画布/天气/自动/显示区域） | 已完成 |
+
+Android 侧不适用 CarPlay 虚拟显示、CarPlay 夜间模式与静态 592×800 H.264 测试图，
+用「编码画布 + 显示区域 + 动态测试图」等价替代。调试包额外提供「车机地址（调试）」，
+可用 `127.0.0.1` + `adb reverse` 连接电脑假车机。
 
 ---
 
@@ -167,6 +189,17 @@ var koveWeatherEnabled = true
 | `koveAutoStop` | false | 断开自动停止 |
 | `carPlayAppearance` | 0 | 跟随系统/白天/夜间 |
 
+### 4.1 Android SharedPreferences（`projection`）
+
+| Key | 默认 | 说明 |
+|---|---|---|
+| `kove_canvas_w` / `kove_canvas_h` | 592 / 800 | 编码画布 |
+| `kove_weather` | true | 天气/海拔 10 秒下发 |
+| `kove_auto_start` | false | 连车机 Wi-Fi 自动连接并投送 |
+| `kove_auto_stop` | false | Wi-Fi 断开自动停止 |
+| `kove_host` | `192.168.13.1` | 车机地址（仅 debug UI 可改） |
+| `output_area_KOVE` | `0,0,0,0` | 显示区域（左,右,上,下） |
+
 修改画布/安全区/天气/自动化后，重启 CarPlay 生效；自动启停为运行时逻辑。
 
 ---
@@ -191,9 +224,10 @@ var koveWeatherEnabled = true
 
 ## 6. 与上游的差异/边界
 
-- 本仓库**没有合并**上游 1.0.6/1.0.7 的其他车型、BMS、CFMOTO、ThinkerRide BLE 等改动；
+- 本仓库已合并上游 `v1.0.7`：其他车型、BMS、CFMOTO、ThinkerRide BLE 等改动全部保留；
 - 凯越路径是独立 EY H.264 30fps，不是上游的 JPEG 10fps/ThinkerRide BLE；
-- 上游 Android 版是 **CarLife 接收**，不是 CarPlay；Android 移植见
+- 上游 Android 版是 **CarLife 接收**，不是 CarPlay；Android 凯越输出已实现
+  EY 直连、画布/安全区、天气、自动启停、日志导出，见
   [`docs/kove/android-port.md`](kove/android-port.md)；
 - 定制 IPA 依赖私有 CarPlay/MFi 能力，不能上 App Store；
 - 签名后的 IPA 绑定签名者 Apple ID/UDID，分享请用未签名 IPA。
@@ -221,7 +255,8 @@ var koveWeatherEnabled = true
 | 1.0.5.16 | 自定义安全区预设修复 |
 | 1.0.5.17 | Wi-Fi 自动启动/停止 |
 | 1.0.5.18 | Wi-Fi 重连立即重试 |
-| Android 1.0.0-kove | 见 Android 移植文档 |
+| Android 1.0.7-kove | 基于上游 android-v1.0.7 的 EY 输出 |
+| Android 1.0.7-kove2 | 握手/心跳/WIDTH_HEIGHT 对齐 iOS，画布/安全区/天气/自动启停/日志导出 |
 
 ---
 

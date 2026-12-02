@@ -4,7 +4,8 @@
 
 > 上游 CarWithin 的通用功能、其他车型支持、BMS 等请参考上游 README。
 > 本分支只维护“凯越 800X + EY H.264”这一条路径，**已合并上游 1.0.7**；
-> 上游的「凯越 800X（ThinkerRide）」是另一套协议，与本分支的「凯越 800X 硬汉」并存。
+> 上游的「凯越 800X（ThinkerRide）」是另一套协议，与本分支的「凯越 800X 硬汉」并存；
+> 菜单顺序为「凯越」分组下第一位。构建/签名/安装的完整命令见 [TOOLING.md](TOOLING.md)。
 
 ---
 
@@ -19,7 +20,7 @@
 | 编码 | H.264 Main，**592×800 @30fps**，约 2000kbps |
 | 车机协议 | EY：TCP **11111**（视频）+ **11113**（控制） |
 | CarPlay 安全区 | **592×770**（顶部 0，底部 30） |
-| 天气/海拔 | **每 60 秒**刷新 |
+| 天气/海拔 | **每 10 秒**刷新 |
 
 版本规则：以后每次修改，最后一位 +1（1.0.7.2、1.0.7.3……），`CFBundleVersion` 同步 +1。
 
@@ -47,7 +48,7 @@
 3. 按 592×800/30fps 发送 `VIDEO_DATA`（4 字节时间戳 + Annex-B H.264）；
 4. 每 30 帧补 `WIDTH_HEIGHT`；
 5. 处理车机心跳 `{"ver":"2.0"}`；
-6. 控制通道保持打开，用于天气/海拔每分钟下发。
+6. 控制通道保持打开，用于天气/海拔每 10 秒下发。
 
 > 关键：必须先发 `MIRROR_START` 再等 OK；先等 OK 会死锁。OK 不是 `AA BB CC` 帧。
 
@@ -55,63 +56,52 @@
 
 - `CLLocationManager` 读取 GPS 海拔与经纬度；
 - Open-Meteo 获取温度、湿度、天气、高低温；
-- 每 60 秒通过 11113 发 `{"fun":"weather","data":{...}}`；
+- 每 10 秒通过 11113 发 `{"fun":"weather","data":{...}}`（Open-Meteo 约 60 秒拉一次，缓存后重复下发）；
 - 网络失败时保留上次天气，海拔仍更新；
 - 仪表主界面显示天气/海拔；CarPlay 镜像页看不到。
 
 ---
 
-## 3. 构建流水线
+## 3. 构建、签名与安装
 
-本仓库使用 **GitHub Actions macOS runner** 编译 unsigned IPA，不需要本地安装 Xcode。
-
-### 触发
-
-- push 到 `main`，或手动 `workflow_dispatch`；
-- 工作流：`.github/workflows/build.yml`；
-- 产物同时上传 artifact，并推送到 `artifacts` 分支（绕开 Azure artifact 下载被墙）。
-
-### 取 IPA
+完整命令、排错和 headless 签名流程见 [TOOLING.md](TOOLING.md)。最简路径：
 
 ```bash
-git fetch origin artifacts
-git show origin/artifacts:CarWithin-unsigned.ipa > CarWithin-unsigned.ipa
+REPO=xxjtong/carwithin-kove
+
+# 1) 触发并等待 CI（或直接 push main）
+gh workflow run build.yml -R "$REPO" --ref main
+gh run watch <run-id> -R "$REPO" --exit-status
+
+# 2) 下载未签名 IPA
+gh run download <run-id> -R "$REPO" -n CarWithin-unsigned -D /tmp/ipa
+unzip -q /tmp/ipa/CarWithin-unsigned.ipa -d /tmp/ipa/root
+/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" \
+  /tmp/ipa/root/Payload/TDSCarKit.app/Info.plist
+
+# 3) 注入配件认证（取自官方或上一版 IPA）
+APP=/tmp/ipa/root/Payload/TDSCarKit.app
+cp identity/certificate.p7b identity/leaf.cer identity/private.x963 "$APP/"
+(cd /tmp/ipa/root && zip -qry /tmp/CarWithin-KOVE-unsigned.ipa Payload)
+
+# 4) 用 Sideloadly 签名安装（GUI 或 headless 队列，见 TOOLING §6）
+open -a /Applications/Sideloadly.app /tmp/CarWithin-KOVE-unsigned.ipa
+
+# 5) 设备侧核对
+ideviceinstaller list --user -b <bundle-id>
 ```
 
-### 注入配件认证 + 签名
+> CI 产物**不含** `certificate.p7b` / `leaf.cer` / `private.x963`，不注入时 CarPlay 无法通过配件认证。
+> 身份文件、IPA、pcap、H.264 证据不要提交仓库（`.gitignore` 已覆盖）。
 
-CI 产物**不含**配件认证文件。需要用官方 IPA 里的：
-
-- `certificate.p7b`
-- `leaf.cer`
-- `private.x963`
-
-注入到 `Payload/TDSCarKit.app/` 后再签名：
-
-```bash
-unzip CarWithin-unsigned.ipa
-cp ./identity/certificate.p7b Payload/TDSCarKit.app/
-cp ./identity/leaf.cer          Payload/TDSCarKit.app/
-cp ./identity/private.x963      Payload/TDSCarKit.app/
-zip -qry CarWithin-KOVE-unsigned.ipa Payload
-```
-
-然后用 Sideloadly 用自己的 Apple ID 签名安装。
-
-> **不要把身份文件、IPA、pcap、H.264 证据提交到仓库。** `.gitignore` 已排除常见后缀。
-
-### 安装
-
-- 需要 iOS 16+、开发者模式开启；
-- 免费 Apple ID 签名 7 天有效；付费账号约 1 年；
-- 装完在“设置 → 通用 → VPN 与设备管理”信任证书。
+签名有效期：免费 Apple ID 约 7 天，付费账号约 1 年；装完在“设置 → 通用 → VPN 与设备管理”信任证书。
 
 ---
 
 ## 4. 使用
 
 1. iPhone Wi-Fi 连接车机热点（`DIRECT-KOVE-*`）；
-2. 打开 CarWithin → 当前输出选 **「凯越 800X 硬汉」**；
+2. 打开 CarWithin → 当前输出 → **凯越** → 选第一项 **「凯越 800X 硬汉」**；
 3. 点「启动本机 CarPlay」；
 4. 看日志出现：
    - `凯越：11113 控制通道已连接`

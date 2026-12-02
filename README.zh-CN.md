@@ -187,6 +187,16 @@ iPhone 加入仪表 Wi-Fi，在「当前输出」选择对应春风尺寸，开�
 
 卡片显示在手机 CarPlay 预览中，也可合成到九号 4.3／5／7 寸和已支持的极核仪表输出。维护者没有 ANT BMS 硬件，连接、后台与型号兼容性仍需实测。[实现范围](docs/ant-bms-display.md)。
 
+## 文档与工具
+
+- [docs/KOVE-800X.md](docs/KOVE-800X.md) — 凯越 800X 使用、菜单、协议与真机验证记录。
+- [docs/TOOLING.md](docs/TOOLING.md) — 构建、CI、配件认证注入、侧载签名/安装、上游合并的完整命令与排错。
+- [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md) — 相对上游的 iOS/Android 定制清单与版本历史。
+- [docs/kove/protocol.md](docs/kove/protocol.md) — EY 11111/11113 帧格式与时序。
+- [docs/kove/android-port.md](docs/kove/android-port.md) — Android 凯越输出移植说明。
+- [docs/ant-bms-display.md](docs/ant-bms-display.md)、[docs/ant-bms-records.md](docs/ant-bms-records.md) — BMS 卡片与骑行记录。
+- 上游车型调研与适配历史见 `docs/车型适配整合.md`、`docs/摩托车协议适配调研-20261126.md`。
+
 ## 反馈、赞赏与贡献者
 
 「设置 → 反馈与建议」打开[问卷星反馈问卷](https://v.wjx.cn/vm/e5IX6eZ.aspx)。诊断日志可从「诊断与实验 → 日志 → 复制日志」取得；提交前自行检查和遮挡无关个人信息。
