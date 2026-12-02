@@ -2,8 +2,8 @@
 
 > **凯越 800X 定制分支（Kove 800X fork）**
 >
-> 本仓库在 CarWithin 1.0.5 基础上增加凯越 800X 的 EY Wi-Fi 投屏（H.264 592×800@30）、
-> 每分钟天气/海拔、CarPlay 安全区和版本管理。**不跟随上游 1.0.6 合并**。
+> 本仓库基于 CarWithin **1.0.7**（已合并上游 `v1.0.7`），增加凯越 800X 的 EY Wi-Fi 投屏
+> （H.264 592×800@30）、天气/海拔、CarPlay 安全区和版本管理；上游新增的车型与功能全部保留。
 > 构建、签名、使用和协议说明见 [docs/KOVE-800X.md](docs/KOVE-800X.md)。
 
 [English](README.en.md) · **简体中文**
@@ -18,8 +18,8 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 
 ### iPhone / iPad
 
-- [从 GitHub Releases 下载](https://github.com/xmz28/CarWithin/releases/latest)。当前版本为 **1.0.7（构建 19）**。
-- 下载 `CarWithin-1.0.7-unsigned.ipa`，用支持 IPA 的侧载工具按自己的签名方式签名并安装。按设备提示完成开发者信任或开启开发者模式。
+- 上游版本为 **1.0.7（构建 19）**，本分支为 **1.0.7.1（构建 20）**，由本仓库 GitHub Actions 构建未签名 IPA（见 [docs/KOVE-800X.md](docs/KOVE-800X.md)）。
+- 用支持 IPA 的侧载工具按自己的签名方式签名并安装。按设备提示完成开发者信任或开启开发者模式。
 - 最低安装目标为 iOS/iPadOS 16.0，arm64；iOS 15 不支持安装。安装目标降低不等于所有旧系统均已实测，iOS 16.x 的本机 CarPlay、声音和后台行为仍需对应设备验证。实际可用性取决于设备、系统版本和签名方式。CarWithin 使用 iOS 私有接口，系统升级后可能需要重新验证。
 
 ### Android
@@ -27,6 +27,13 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 [下载 Android 1.0.0 APK](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.0) · [安装与仪表兼容说明](android/README.md)
 
 安卓版通过手机的 CarLife 车联组件投屏，支持范围见安卓说明。首发版已在 OPPO Car+ 和九号 KZ110 五寸仪表上验证。
+
+## 1.0.7.1 本分支更新
+
+- 合并上游 `v1.0.7`（含 1.0.6），保留全部上游车型/仪表/BMS 功能，凯越 800X EY 输出不变。
+- 输出菜单中本分支的「凯越 800X 硬汉」与上游新增的「凯越 800X（ThinkerRide）」并存，按仪表实际协议选择。
+- 上游的 BMS 骑行记录（我们此前提交的功能）已合入主线，本分支改为直接使用上游实现。
+- 采用上游「CarPlay 显示区域」代码并与凯越安全区兼容。
 
 ## 1.0.7 更新
 

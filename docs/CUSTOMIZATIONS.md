@@ -3,9 +3,12 @@
 > 上游：<https://github.com/xmz28/CarWithin>  
 > 本仓库：<https://github.com/xxjtong/carwithin-kove>（私有）  
 > 基线：本仓库首个提交 `ea7103d`（上游 iOS 版快照）  
-> 当前：iOS `1.0.5.18`；Android 移植见 `docs/kove/android-port.md`
+> 当前：iOS `1.0.7.1`（已合并上游 `v1.0.7`）；Android 移植见 `docs/kove/android-port.md`
 
-本文档把本仓库相对上游 iOS 版的**全部定制**整理成可审计清单。协议细节见
+本文档把本仓库相对上游 iOS 版的**全部定制**整理成可审计清单。
+
+> 1.0.7 合并说明：BMS 骑行记录（`ANTBMSRideRecords`、`ANTBMSSessionStatistics` 及 `ANTBMSController` 接入）
+> 已进入上游主线，本仓库直接使用上游实现；凯越 EY 输出、安全区、天气与自动启停仍为本地定制。协议细节见
 [`docs/kove/protocol.md`](kove/protocol.md)，使用说明见
 [`docs/KOVE-800X.md`](KOVE-800X.md)。
 
@@ -127,8 +130,8 @@ var koveWeatherEnabled = true
 
 ### 3.5 `App/Info.plist`
 
-- `CFBundleShortVersionString`：`1.0.5.18`
-- `CFBundleVersion`：`18`
+- `CFBundleShortVersionString`：`1.0.7.1`
+- `CFBundleVersion`：`20`
 - 定位权限说明加入“读取 Wi-Fi 名称、海拔和本地天气”。
 
 ### 3.6 `.github/workflows/build.yml`
@@ -210,6 +213,7 @@ var koveWeatherEnabled = true
 
 | 版本 | 内容 |
 |---|---|
+| 1.0.7.1 | 合并上游 1.0.7（保留 EY 输出；BMS 骑行记录改用上游） |
 | 1.0.5.13 | 凯越输出、592×770 安全区、天气/海拔 |
 | 1.0.5.14 | 天气 10 秒、11113 断线重连 |
 | 1.0.5.15 | 画布/安全区设置、天气开关、日志、测试图 |
