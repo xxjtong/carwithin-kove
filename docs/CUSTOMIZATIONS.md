@@ -3,7 +3,7 @@
 > 上游：<https://github.com/xmz28/CarWithin>  
 > 本仓库：<https://github.com/xxjtong/carwithin-kove>（私有）  
 > 基线：本仓库首个提交 `ea7103d`（上游 iOS 版快照）  
-> 当前：iOS `1.0.7.2`（已合并上游 `v1.0.7`）；Android 移植见 `docs/kove/android-port.md`
+> 当前：iOS `1.0.7.3`（已合并上游 `v1.0.7`）；Android 移植见 `docs/kove/android-port.md`
 
 本文档把本仓库相对上游 iOS 版的**全部定制**整理成可审计清单。
 
@@ -152,8 +152,8 @@ var koveWeatherEnabled = true
 
 ### 3.5 `App/Info.plist`
 
-- `CFBundleShortVersionString`：`1.0.7.2`
-- `CFBundleVersion`：`21`
+- `CFBundleShortVersionString`：`1.0.7.3`
+- `CFBundleVersion`：`22`
 - 定位权限说明加入“读取 Wi-Fi 名称、海拔和本地天气”。
 
 ### 3.6 `.github/workflows/build.yml`
@@ -247,6 +247,7 @@ var koveWeatherEnabled = true
 
 | 版本 | 内容 |
 |---|---|
+| 1.0.7.3 | 天气按官方 TWC 图标码映射，补齐 forecastList/aqi/visibility/pressure |
 | 1.0.7.2 | 凯越输出入口移到「凯越」分组首位 |
 | 1.0.7.1 | 合并上游 1.0.7（保留 EY 输出；BMS 骑行记录改用上游） |
 | 1.0.5.13 | 凯越输出、592×770 安全区、天气/海拔 |

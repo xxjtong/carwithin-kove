@@ -18,7 +18,7 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 
 ### iPhone / iPad
 
-- 上游版本为 **1.0.7（构建 19）**，本分支为 **1.0.7.2（构建 21）**，由本仓库 GitHub Actions 构建未签名 IPA（见 [docs/KOVE-800X.md](docs/KOVE-800X.md)）。
+- 上游版本为 **1.0.7（构建 19）**，本分支为 **1.0.7.3（构建 22）**，由本仓库 GitHub Actions 构建未签名 IPA（见 [docs/KOVE-800X.md](docs/KOVE-800X.md)）。
 - 用支持 IPA 的侧载工具按自己的签名方式签名并安装。按设备提示完成开发者信任或开启开发者模式。
 - 最低安装目标为 iOS/iPadOS 16.0，arm64；iOS 15 不支持安装。安装目标降低不等于所有旧系统均已实测，iOS 16.x 的本机 CarPlay、声音和后台行为仍需对应设备验证。实际可用性取决于设备、系统版本和签名方式。CarWithin 使用 iOS 私有接口，系统升级后可能需要重新验证。
 
@@ -27,6 +27,10 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 [下载 Android 1.0.0 APK](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.0) · [安装与仪表兼容说明](android/README.md)
 
 安卓版通过手机的 CarLife 车联组件投屏，支持范围见安卓说明。首发版已在 OPPO Car+ 和九号 KZ110 五寸仪表上验证。
+
+## 1.0.7.3 本分支更新
+
+- 修正车机天气图标：按官方 App 的 TWC 图标码（晴=32、多云=26）映射，补齐 `forecastList`、`aqi`、`visibility`、`pressure` 等字段。
 
 ## 1.0.7.2 本分支更新
 

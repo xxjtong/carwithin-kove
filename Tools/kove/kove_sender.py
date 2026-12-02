@@ -65,7 +65,7 @@ def main():
     ctrl.sendall(ey({"fun":"time","data":{"timeZone":"8","timestamp":str(int(time.time()))}}))
     ctrl.sendall(ey({"fun":"curLocation","info":"测试位置"}))
     if not args.no_weather:
-        ctrl.sendall(ey({"fun":"weather","data":{"currentTemp":"20","highTemp":"20","lowTemp":"10","humidity":"50","weather":"晴"}}))
+        ctrl.sendall(ey({"fun":"weather","data":{"currentTemp":"20","highTemp":"20","lowTemp":"10","humidity":"50","code":"32","weather":"晴","forecastList":[]}}))
         time.sleep(0.1)
     if not args.no_activate:
         ctrl.sendall(ey({"fun":"activate","type":"1"}))

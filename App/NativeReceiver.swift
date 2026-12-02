@@ -1228,44 +1228,201 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         comps.queryItems = [
             URLQueryItem(name: "latitude", value: String(format: "%.4f", loc.coordinate.latitude)),
             URLQueryItem(name: "longitude", value: String(format: "%.4f", loc.coordinate.longitude)),
-            URLQueryItem(name: "current", value: "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m"),
-            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max"),
+            URLQueryItem(name: "current", value: "temperature_2m,relative_humidity_2m,is_day,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,visibility"),
+            URLQueryItem(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max"),
+            URLQueryItem(name: "forecast_days", value: "7"),
             URLQueryItem(name: "timezone", value: "auto")
         ]
         var request = URLRequest(url: comps.url!)
         request.timeoutInterval = 10
         URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
             guard let self else { return }
-            var weather: [String: Any] = [:]
-            if let data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let current = obj["current"] as? [String: Any] ?? [:]
-                let daily = obj["daily"] as? [String: Any] ?? [:]
-                if let n = current["temperature_2m"] as? NSNumber { weather["currentTemp"] = String(n.intValue) }
-                if let n = current["relative_humidity_2m"] as? NSNumber { weather["humidity"] = String(n.intValue) }
-                if let n = current["weather_code"] as? NSNumber { weather["weather"] = Self.weatherText(n.intValue) }
-                if let highs = daily["temperature_2m_max"] as? [Double], let h = highs.first { weather["highTemp"] = String(Int(h.rounded())) }
-                if let lows = daily["temperature_2m_min"] as? [Double], let l = lows.first { weather["lowTemp"] = String(Int(l.rounded())) }
-                if let n = current["weather_code"] as? NSNumber { weather["code"] = String(n.intValue) }
-                if let n = current["wind_speed_10m"] as? NSNumber, let d = current["wind_direction_10m"] as? NSNumber {
-                    weather["wind"] = "\(Int(d.intValue))° \(Int(n.intValue))km/h"
-                }
-                if let u = daily["uv_index_max"] as? [Double], let first = u.first { weather["uv"] = String(Int(first.rounded())) }
-                if let sun = daily["sunrise"] as? [String], let first = sun.first { weather["sunrise"] = String(first.suffix(5)) }
-                if let sun = daily["sunset"] as? [String], let first = sun.first { weather["sunset"] = String(first.suffix(5)) }
-                let now = Date()
-                let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "zh_CN")
-                let tf = DateFormatter(); tf.dateFormat = "HH:mm"; tf.locale = Locale(identifier: "zh_CN")
-                let wf = DateFormatter(); wf.dateFormat = "EEEE"; wf.locale = Locale(identifier: "zh_CN")
-                weather["pubDate"] = ["date": df.string(from: now), "time": tf.string(from: now), "week": wf.string(from: now)]
+            guard let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let current = obj["current"] as? [String: Any],
+                  let daily = obj["daily"] as? [String: Any] else {
+                self.finishRefresh()
+                return
             }
+            var weather = Self.buildWeather(current: current, daily: daily, date: Date())
             if let loc = self.location { weather["altitude"] = String(Int(loc.altitude.rounded())) }
-            if weather["currentTemp"] == nil { weather["currentTemp"] = "20"; weather["weather"] = "晴" }
-            self.queue.async {
-                self.latest = weather
-                self.onUpdate?(weather)
-                self.fetching = false
+            self.fetchAQI(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude) { aqi in
+                weather["aqi"] = aqi ?? "—"
+                self.queue.async {
+                    self.latest = weather
+                    self.onUpdate?(weather)
+                    self.fetching = false
+                }
             }
         }.resume()
+    }
+
+    private func finishRefresh() {
+        queue.async {
+            self.fetching = false
+            guard self.latest == nil else { return }
+            let placeholder = Self.buildPlaceholder(date: Date())
+            self.latest = placeholder
+            self.onUpdate?(placeholder)
+        }
+    }
+
+    private func fetchAQI(latitude: Double, longitude: Double, completion: @escaping (String?) -> Void) {
+        var comps = URLComponents(string: "https://air-quality-api.open-meteo.com/v1/air-quality")!
+        comps.queryItems = [
+            URLQueryItem(name: "latitude", value: String(format: "%.4f", latitude)),
+            URLQueryItem(name: "longitude", value: String(format: "%.4f", longitude)),
+            URLQueryItem(name: "current", value: "us_aqi"),
+            URLQueryItem(name: "timezone", value: "auto")
+        ]
+        var request = URLRequest(url: comps.url!)
+        request.timeoutInterval = 8
+        URLSession.shared.dataTask(with: request) { data, _, _ in
+            guard let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let current = obj["current"] as? [String: Any],
+                  let aqi = current["us_aqi"] as? NSNumber else {
+                completion(nil)
+                return
+            }
+            completion(Self.aqiText(aqi.intValue))
+        }.resume()
+    }
+
+    private static func buildWeather(current: [String: Any], daily: [String: Any], date: Date) -> [String: Any] {
+        var weather: [String: Any] = [:]
+        let wmo = (current["weather_code"] as? NSNumber)?.intValue ?? 0
+        let isDay = (current["is_day"] as? NSNumber)?.intValue ?? 1
+        let code = twcCode(wmo, isDay: isDay == 1)
+        weather["code"] = String(code)
+        weather["weather"] = weatherText(wmo)
+        if let n = current["temperature_2m"] as? NSNumber { weather["currentTemp"] = String(n.intValue) }
+        if let n = current["relative_humidity_2m"] as? NSNumber { weather["humidity"] = String(n.intValue) }
+        if let n = current["pressure_msl"] as? NSNumber { weather["pressure"] = String(n.intValue) }
+        if let n = current["visibility"] as? NSNumber { weather["visibility"] = String(Int((n.doubleValue / 1000).rounded())) }
+        if let n = current["wind_speed_10m"] as? NSNumber, let d = current["wind_direction_10m"] as? NSNumber {
+            weather["wind"] = windText(speed: n.doubleValue, direction: d.doubleValue)
+        }
+        let highs = daily["temperature_2m_max"] as? [NSNumber] ?? []
+        let lows = daily["temperature_2m_min"] as? [NSNumber] ?? []
+        if let h = highs.first { weather["highTemp"] = String(h.intValue) }
+        if let l = lows.first { weather["lowTemp"] = String(l.intValue) }
+        let uv = daily["uv_index_max"] as? [NSNumber] ?? []
+        if let u = uv.first { weather["uv"] = uvText(u.doubleValue) }
+        if let sun = daily["sunrise"] as? [String], let first = sun.first { weather["sunrise"] = String(first.suffix(5)) }
+        if let sun = daily["sunset"] as? [String], let first = sun.first { weather["sunset"] = String(first.suffix(5)) }
+        weather["pubDate"] = pubDate(date)
+        weather["forecastList"] = forecastList(daily: daily)
+        if weather["currentTemp"] == nil { weather["currentTemp"] = "20" }
+        if weather["weather"] == nil { weather["weather"] = "晴" }
+        return weather
+    }
+
+    private static func forecastList(daily: [String: Any]) -> [[String: Any]] {
+        let dates = daily["time"] as? [String] ?? []
+        let codes = daily["weather_code"] as? [NSNumber] ?? []
+        let highs = daily["temperature_2m_max"] as? [NSNumber] ?? []
+        let lows = daily["temperature_2m_min"] as? [NSNumber] ?? []
+        var list: [[String: Any]] = []
+        for i in 0..<min(7, dates.count) {
+            let wmo = i < codes.count ? codes[i].intValue : 0
+            let code = twcCode(wmo, isDay: true)
+            list.append([
+                "code": String(code),
+                "day": weekday(dates[i]),
+                "date": dates[i],
+                "text": twcText(code),
+                "weather": weatherText(wmo),
+                "low": i < lows.count ? String(lows[i].intValue) : "--",
+                "high": i < highs.count ? String(highs[i].intValue) : "--"
+            ])
+        }
+        return list
+    }
+
+    private static func buildPlaceholder(date: Date) -> [String: Any] {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "zh_CN")
+        let today = df.string(from: date)
+        var weather: [String: Any] = [
+            "code": "32", "weather": "晴", "currentTemp": "20", "highTemp": "20", "lowTemp": "10",
+            "humidity": "50", "pressure": "1013", "visibility": "10", "wind": "南风 1级",
+            "uv": "弱", "aqi": "良", "sunrise": "07:00", "sunset": "18:00",
+            "forecastList": [[
+                "code": "32", "day": weekday(today), "date": today, "text": twcText(32),
+                "weather": "晴", "low": "10", "high": "20"
+            ]]
+        ]
+        weather["pubDate"] = pubDate(date)
+        return weather
+    }
+
+    private static func pubDate(_ date: Date) -> [String: String] {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "zh_CN")
+        let tf = DateFormatter(); tf.dateFormat = "HH:mm"; tf.locale = Locale(identifier: "zh_CN")
+        let wf = DateFormatter(); wf.dateFormat = "EEEE"; wf.locale = Locale(identifier: "zh_CN")
+        return ["date": df.string(from: date), "time": tf.string(from: date), "week": wf.string(from: date)]
+    }
+
+    private static func weekday(_ ymd: String) -> String {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "en_US_POSIX")
+        guard let date = df.date(from: ymd) else { return "" }
+        let wf = DateFormatter(); wf.dateFormat = "EEEE"; wf.locale = Locale(identifier: "zh_CN")
+        return wf.string(from: date)
+    }
+
+    /// Open-Meteo 使用 WMO 天气码；凯越车机按 Weather.com/TWC 图标码取图标（晴=32、多云=26）。
+    private static func twcCode(_ wmo: Int, isDay: Bool) -> Int {
+        switch wmo {
+        case 0: return isDay ? 32 : 31
+        case 1: return isDay ? 34 : 33
+        case 2: return isDay ? 30 : 29
+        case 3: return 26
+        case 45, 48: return 20
+        case 51, 53, 55: return 9
+        case 56, 57: return 8
+        case 61: return 11
+        case 63: return 12
+        case 65: return 40
+        case 66, 67: return 10
+        case 71: return 14
+        case 73: return 16
+        case 75: return 42
+        case 77: return 13
+        case 80: return 39
+        case 81: return 12
+        case 82: return 40
+        case 85: return 41
+        case 86: return 42
+        case 95: return 4
+        case 96, 99: return 35
+        default: return 44
+        }
+    }
+
+    private static func twcText(_ code: Int) -> String {
+        switch code {
+        case 32: return "Sunny"
+        case 34, 33: return "Fair"
+        case 30, 29: return "Partly Cloudy"
+        case 26, 27: return "Cloudy"
+        case 20, 45, 48: return "Fog"
+        case 9: return "Drizzle"
+        case 8: return "Freezing Drizzle"
+        case 11: return "Light Rain"
+        case 12: return "Rain"
+        case 40: return "Heavy Rain"
+        case 10: return "Freezing Rain"
+        case 14: return "Light Snow"
+        case 16: return "Snow"
+        case 42: return "Heavy Snow"
+        case 13: return "Flurries"
+        case 39: return "Scattered Showers"
+        case 41: return "Scattered Snow Showers"
+        case 4: return "Thunderstorms"
+        case 35: return "Mixed Rain and Hail"
+        case 31: return "Clear"
+        default: return "Not Available"
+        }
     }
 
     private static func weatherText(_ code: Int) -> String {
@@ -1274,13 +1431,57 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         case 1, 2: return "多云"
         case 3: return "阴"
         case 45, 48: return "雾"
-        case 51, 53, 55, 56, 57: return "毛毛雨"
-        case 61, 63, 65, 66, 67: return "雨"
-        case 71, 73, 75, 77: return "雪"
-        case 80, 81, 82: return "阵雨"
+        case 51, 53, 55: return "毛毛雨"
+        case 56, 57: return "冻毛毛雨"
+        case 61: return "小雨"
+        case 63: return "中雨"
+        case 65: return "大雨"
+        case 66, 67: return "冻雨"
+        case 71: return "小雪"
+        case 73: return "中雪"
+        case 75: return "大雪"
+        case 77: return "米雪"
+        case 80: return "阵雨"
+        case 81: return "强阵雨"
+        case 82: return "暴雨"
         case 85, 86: return "阵雪"
-        case 95, 96, 99: return "雷雨"
+        case 95: return "雷阵雨"
+        case 96, 99: return "雷阵雨伴冰雹"
         default: return "多云"
+        }
+    }
+
+    private static func windText(speed: Double, direction: Double) -> String {
+        let names = ["北风", "东北风", "东风", "东南风", "南风", "西南风", "西风", "西北风"]
+        let normalized = ((direction.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360)
+        let index = Int((normalized + 22.5) / 45) % 8
+        return "\(names[index]) \(beaufort(speed))级"
+    }
+
+    private static func beaufort(_ kmh: Double) -> Int {
+        let limits: [Double] = [1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118]
+        for (level, limit) in limits.enumerated() where kmh < limit { return level }
+        return 12
+    }
+
+    private static func uvText(_ uv: Double) -> String {
+        switch Int(uv.rounded()) {
+        case 0...2: return "弱"
+        case 3...5: return "中等"
+        case 6...7: return "强"
+        case 8...10: return "很强"
+        default: return "极强"
+        }
+    }
+
+    private static func aqiText(_ aqi: Int) -> String {
+        switch aqi {
+        case ...50: return "优"
+        case 51...100: return "良"
+        case 101...150: return "轻度污染"
+        case 151...200: return "中度污染"
+        case 201...300: return "重度污染"
+        default: return "严重污染"
         }
     }
 }
