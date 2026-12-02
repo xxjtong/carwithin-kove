@@ -27,7 +27,19 @@ enum CarPlayInfo {
 
     static func build(_ config: ReceiverConfiguration) -> [String: Any] {
         let area: [String: Any] = ["widthPixels": config.width, "heightPixels": config.height, "originXPixels": 0, "originYPixels": 0]
-        var view = area; var safe = area; safe["drawUIOutsideSafeArea"] = true; view["safeArea"] = safe
+        var view = area
+        var safe = area
+        if config.koveEnabled {
+            // 凯越仪表的 CarPlay 可视区由用户设置；画布仍是车机 OK 的尺寸。
+            safe["originXPixels"] = 0
+            safe["originYPixels"] = 0
+            safe["widthPixels"] = config.width
+            safe["heightPixels"] = max(320, min(config.koveSafeHeight, config.height))
+            safe["drawUIOutsideSafeArea"] = false
+        } else {
+            safe["drawUIOutsideSafeArea"] = true
+        }
+        view["safeArea"] = safe
         let widthPhysical = config.widthPhysicalMM
         let heightPhysical = max(1, Int((Double(widthPhysical) * Double(config.height) / Double(config.width)).rounded()))
         let display: [String: Any] = ["uuid": displayID, "type": 110, "maxFPS": sanitizedFPS(config.maxFPS),

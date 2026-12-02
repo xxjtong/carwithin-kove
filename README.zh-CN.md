@@ -1,5 +1,11 @@
 # CarWithin
 
+> **凯越 800X 定制分支（Kove 800X fork）**
+>
+> 本仓库在 CarWithin 1.0.5 基础上增加凯越 800X 的 EY Wi-Fi 投屏（H.264 592×800@30）、
+> 每分钟天气/海拔、CarPlay 安全区和版本管理。**不跟随上游 1.0.6 合并**。
+> 构建、签名、使用和协议说明见 [docs/KOVE-800X.md](docs/KOVE-800X.md)。
+
 [English](README.en.md) · **简体中文**
 
 [![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#下载与安装) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#快速开始) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/latest)

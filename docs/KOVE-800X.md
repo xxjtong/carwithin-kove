@@ -1,0 +1,173 @@
+# CarWithin · 凯越 800X 定制版（Kove 800X fork）
+
+本仓库是 [CarWithin](https://github.com/xmz28/CarWithin) 的**单车型定制分支**，面向凯越 800X 仪表的 EY（易连/Eryanet）Wi-Fi 投屏协议。
+
+> 上游 CarWithin 的通用功能、其他车型支持、BMS 等请参考上游 README。
+> 本分支只维护“凯越 800X + EY H.264”这一条路径，**不跟随上游 1.0.6 合并**。
+
+---
+
+## 1. 当前版本
+
+| 项目 | 值 |
+|---|---|
+| 显示版本 | **1.0.5.13** |
+| Build | 13 |
+| 基线 | CarWithin 1.0.5 |
+| 输出菜单名 | **凯越 800X 硬汉** |
+| 编码 | H.264 Main，**592×800 @30fps**，约 2000kbps |
+| 车机协议 | EY：TCP **11111**（视频）+ **11113**（控制） |
+| CarPlay 安全区 | **592×770**（顶部 0，底部 30） |
+| 天气/海拔 | **每 60 秒**刷新 |
+
+版本规则：以后每次修改，最后一位 +1（1.0.5.14、1.0.5.15……），`CFBundleVersion` 同步 +1。
+
+---
+
+## 2. 相对上游 1.0.5 的定制
+
+### 代码
+
+| 文件 | 改动 |
+|---|---|
+| `App/NativeReceiver.swift` | 新增 `KoveOutput`（EY 会话/推流）、`KoveWeatherProvider`（天气/海拔）；在 `NativeReceiver` 启动/停止/`media.onVideo` 中接入 |
+| `App/ReceiverViewController.swift` | `HeadUnitOutput` 增加 `.kove`，菜单名「凯越 800X 硬汉」；`planDisplay` 固定 592×800/30/H.264；`configureDisplay` 设置 `koveEnabled` |
+| `App/ReceiverConfiguration.swift` | 新增 `koveEnabled` |
+| `App/CarPlayInfo.swift` | 凯越输出时 CarPlay 安全区 592×770（顶 0/底 30），Dock 不被仪表底栏完全遮住 |
+| `App/Info.plist` | 定位说明改为“读取 Wi-Fi 名称、海拔和本地天气” |
+| `App/Info.plist` | 版本 1.0.5.13 / Build 13 |
+
+### 协议行为
+
+`KoveOutput` 按实测车机行为实现：
+
+1. 连接 `11113`，发 `{"fun":"activate","type":"1"}`；
+2. 连接 `11111`，**先发 `MIRROR_START`**（592×800），车机回**裸 13 字节 OK**；
+3. 按 592×800/30fps 发送 `VIDEO_DATA`（4 字节时间戳 + Annex-B H.264）；
+4. 每 30 帧补 `WIDTH_HEIGHT`；
+5. 处理车机心跳 `{"ver":"2.0"}`；
+6. 控制通道保持打开，用于天气/海拔每分钟下发。
+
+> 关键：必须先发 `MIRROR_START` 再等 OK；先等 OK 会死锁。OK 不是 `AA BB CC` 帧。
+
+### 天气/海拔
+
+- `CLLocationManager` 读取 GPS 海拔与经纬度；
+- Open-Meteo 获取温度、湿度、天气、高低温；
+- 每 60 秒通过 11113 发 `{"fun":"weather","data":{...}}`；
+- 网络失败时保留上次天气，海拔仍更新；
+- 仪表主界面显示天气/海拔；CarPlay 镜像页看不到。
+
+---
+
+## 3. 构建流水线
+
+本仓库使用 **GitHub Actions macOS runner** 编译 unsigned IPA，不需要本地安装 Xcode。
+
+### 触发
+
+- push 到 `main`，或手动 `workflow_dispatch`；
+- 工作流：`.github/workflows/build.yml`；
+- 产物同时上传 artifact，并推送到 `artifacts` 分支（绕开 Azure artifact 下载被墙）。
+
+### 取 IPA
+
+```bash
+git fetch origin artifacts
+git show origin/artifacts:CarWithin-unsigned.ipa > CarWithin-unsigned.ipa
+```
+
+### 注入配件认证 + 签名
+
+CI 产物**不含**配件认证文件。需要用官方 IPA 里的：
+
+- `certificate.p7b`
+- `leaf.cer`
+- `private.x963`
+
+注入到 `Payload/TDSCarKit.app/` 后再签名：
+
+```bash
+unzip CarWithin-unsigned.ipa
+cp ./identity/certificate.p7b Payload/TDSCarKit.app/
+cp ./identity/leaf.cer          Payload/TDSCarKit.app/
+cp ./identity/private.x963      Payload/TDSCarKit.app/
+zip -qry CarWithin-KOVE-unsigned.ipa Payload
+```
+
+然后用 Sideloadly 用自己的 Apple ID 签名安装。
+
+> **不要把身份文件、IPA、pcap、H.264 证据提交到仓库。** `.gitignore` 已排除常见后缀。
+
+### 安装
+
+- 需要 iOS 16+、开发者模式开启；
+- 免费 Apple ID 签名 7 天有效；付费账号约 1 年；
+- 装完在“设置 → 通用 → VPN 与设备管理”信任证书。
+
+---
+
+## 4. 使用
+
+1. iPhone Wi-Fi 连接车机热点（`DIRECT-KOVE-*`）；
+2. 打开 CarWithin → 当前输出选 **「凯越 800X 硬汉」**；
+3. 点「启动本机 CarPlay」；
+4. 看日志出现：
+   - `凯越：11113 控制通道已连接`
+   - `凯越：11111 视频通道已连接，发送 MIRROR_START`
+   - `凯越：车机 OK 592×800 @30fps 2000kbps，开始推流`
+5. 在仪表按 **ESC** 切到导航/镜像页，CarPlay 画面出现；
+6. 天气/海拔在仪表主界面显示（按 ESC 切回）。
+
+### 已知限制
+
+- 车机热点**只允许 1 个 Wi-Fi 客户端**；Mac/iPhone 不能同时连；
+- 车机**不支持触摸**；CarPlay 操作在 iPhone 上进行；
+- 车机**无喇叭**，音频走 iPhone/蓝牙；
+- CarPlay 的 Dock 仍占底部，当前安全区 770 保证 Dock 可见；
+- 车机物理按键走**经典蓝牙 HFP**（接听/挂断），App 拿不到原始按键，无法映射到 CarPlay；
+- CarPlay 本地显示使用 iOS 私有接口，**无法上架 App Store**；
+- 本项目基于 AGPL-3.0 的 CarWithin，分发需遵守 AGPL。
+
+---
+
+## 5. 协议文档
+
+全部逆向/方案资料索引见 [docs/kove/reference/index.md](kove/reference/index.md)（已脱敏）。
+
+完整协议（帧格式、11111/11113、OK 参数、时序、H.264 参数、Python 发送端）见：
+
+- [docs/kove/protocol.md](kove/protocol.md)
+
+工具：
+
+- [tools/kove/kove_sender.py](../Tools/kove/kove_sender.py) — EY 发送端原型（Mac/Linux）
+- [tools/kove/probe_gauge.py](../Tools/kove/probe_gauge.py) — 被动读取 11111/11113
+- [tools/kove/ble_scan.swift](../Tools/kove/ble_scan.swift) — macOS BLE 扫描
+- [tools/kove/make_qr.swift](../Tools/kove/make_qr.swift) — 生成测试二维码
+
+---
+
+## 6. 版本记录
+
+| 版本 | 变更 |
+|---|---|
+| 1.0.5.13 | 版本号规则；包含 EY H.264、天气/海拔、安全区 592×770、菜单改名 |
+| 1.0.5.12 | 每分钟天气/海拔 |
+| 1.0.5.11 | 菜单名改为「凯越 800X 硬汉」 |
+| 1.0.5.10 | 安全区 592×770（底部 30） |
+| 1.0.5.9 | 安全区 592×776 / 592×780 试验 |
+| 1.0.5.8 | 编码 592×780 试验后回退 592×800 |
+| 1.0.5.7 | 安全区 592×760/770 调整 |
+| 1.0.5.6 | 修复 `Data.removeFirst` 索引导致的 KoveOutput 崩溃 |
+| 1.0.5.5 | 新增 KoveOutput（EY H.264） |
+| 1.0.5.4 | GitHub Actions 构建流水线 + artifacts 分支 |
+
+---
+
+## 7. 安全与合规
+
+- 不要提交：Wi-Fi 密码、MAC、activeKey、`certificate.p7b`/`leaf.cer`/`private.x963`、pcap/H.264 证据；
+- 本定制版使用 CarPlay 私有接口，仅供个人设备研究/自用，不能上架 App Store；
+- 车机协议为厂商私有协议，分发/商用需获得授权；
+- AGPL-3.0：修改版分发需提供对应源码。

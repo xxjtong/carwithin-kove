@@ -110,6 +110,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var screenAdaptation: DispatchWorkItem?
     /// Automatic restarts for lighter settings in this connection; at most two.
     private var autoRestarts = 0
+    private var koveAutoStartInFlight = false
+    private var koveAutoStartSuppressed = false
+    private var koveAutoStartLastAttempt = Date.distantPast
+    private var koveAutoStopFailures = 0
+    private var koveNetworkTimer: Timer?
     /// 0 = normal, 1 = 30 FPS, 2 = also at most 720p. Raised by CWL("自动重启") when a browser keeps hitching.
     private var lightLevel = 0
     private var restartingAutomatically = false
@@ -204,6 +209,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let tailingCard = UIStackView()
     private let tailingCardStatus = UILabel()
     private let tailingAddressField = UITextField()
+    private let koveCanvasWidthField = UITextField()
+    private let koveCanvasHeightField = UITextField()
+    private let koveSafeHeightField = UITextField()
+    private let koveSafePreset = ChoiceMenu(items: ["完整 800", "770", "自定义"])
+    private let koveWeatherSwitch = UISwitch()
+    private let koveAutoStartSwitch = UISwitch()
+    private let koveAutoStopSwitch = UISwitch()
+    private let koveWarningLabel = UILabel()
     private let tailingStatus = StatusLabel()
     private func updateTailingStatus(_ message: String) {
         tailingStatus.text = message; tailingCardStatus.text = message
@@ -237,9 +250,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let headUnitOutput = ChoiceMenu(items: HeadUnitOutput.menuOrder.map(\.title))
     private enum HeadUnitOutput: Int {
         // Persisted in headUnitOutputV2. Append new modes after existing values.
-        case browser, carLife, airPlay, tailing, ninebot, zeeho, ninebotSeven, ninebot43, zeehoSEPlus, zeehoAE2, cfmoto5, cfmoto62
+        case browser, carLife, airPlay, tailing, ninebot, zeeho, ninebotSeven, ninebot43, zeehoSEPlus, zeehoAE2, cfmoto5, cfmoto62, kove
         // Display order is independent of the persisted raw values above.
-        static let menuOrder: [Self] = [.browser, .carLife, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .zeeho, .zeehoSEPlus, .zeehoAE2, .cfmoto5, .cfmoto62]
+        static let menuOrder: [Self] = [.browser, .carLife, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .zeeho, .zeehoSEPlus, .zeehoAE2, .cfmoto5, .cfmoto62, .kove]
         var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
         var title: String {
             switch self {
@@ -255,6 +268,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .zeehoAE2: return CWL("极核 AE2 Pro 5 寸")
             case .cfmoto5: return CWL("春风 5 寸")
             case .cfmoto62: return CWL("春风 6.2 寸")
+            case .kove: return CWL("凯越 800X 硬汉")
             }
         }
         var ninebotMode: NinebotOutput.Mode? {
@@ -274,7 +288,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
         }
         var cfmoto: Bool { self == .cfmoto5 || self == .cfmoto62 }
-        var usesInstrumentWiFi: Bool { cfmoto || self == .tailing || zeehoProfile != nil || ninebotMode != nil }
+        var usesInstrumentWiFi: Bool { cfmoto || self == .tailing || self == .kove || zeehoProfile != nil || ninebotMode != nil }
     }
     private var airPlayStreamID: UUID?
     private var airPlayStreamURL: URL?
@@ -799,8 +813,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             refreshScreenMenu()
         }
         #endif
-        wifiPathMonitor.pathUpdateHandler = { [weak self] _ in
-            DispatchQueue.main.async { self?.refreshNetworkAddresses() }
+        wifiPathMonitor.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.refreshNetworkAddresses()
+                if path.status == .satisfied {
+                    self.attemptKoveAutoStart(reason: "Wi-Fi 已连接")
+                } else {
+                    self.koveAutoStartSuppressed = false
+                    self.koveAutoStartLastAttempt = .distantPast
+                    self.koveAutoStopFailures = 0
+                    self.stopKoveForNetworkLossIfNeeded()
+                }
+            }
         }
         wifiPathMonitor.start(queue: DispatchQueue(label: "CarWithin.wifiPath"))
         loadIdentity()
@@ -822,10 +847,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         updateTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.checkForUpdates(manual: false)
         }
+        koveNetworkTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.checkKoveNetworkWhileRunning()
+        }
     }
     deinit {
         wifiPathMonitor.cancel()
         networkStartupTask?.cancel()
+        koveNetworkTimer?.invalidate()
+        updateTimer?.invalidate()
     }
 
     /// Presets are listed on their own settings page; refresh it if it is open.
@@ -887,6 +917,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// Size, frame rate and codec for the next session from the settings, the known head-unit
     /// screen and any lighter level chosen by CWL("自动重启").
     private func planDisplay(for screen: CarScreen?) -> DisplayPlan {
+        if outputMode == .kove {
+            let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
+            let size = koveCanvasSize()
+            return DisplayPlan(width: size.0, height: size.1, fps: 30, codec: .h264, iconWidthMM: icon)
+        }
         if let cfmoto = cfmotoProfile {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
             // 按偶数对齐：H.264 4:2:0 不接受 515 这样的奇数高度。
@@ -969,6 +1004,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         (settingsNavigation?.topViewController as? SettingsPageController)?.reload()
     }
     private func updateVideoAspect() {
+        antBMS.recordingVehicleName = headUnitOutput.selectedTitle
         antBMS.aspectRatio = outputMode == .ninebotSeven ? 1024 / 600 : 848 / 480
         guard videoHeight != nil else { return }
         let plan = running ? (liveDisplay ?? planDisplay(for: targetScreen)) : planDisplay(for: targetScreen)
@@ -1191,6 +1227,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         config.rightHandDrive = driveControl.selectedSegmentIndex == 1
         config.width = plan.width; config.height = plan.height
         config.maxFPS = plan.fps; config.videoCodec = plan.codec
+        config.koveEnabled = outputMode == .kove
+        if outputMode == .kove {
+            let size = koveCanvasSize()
+            config.koveCanvasWidth = size.0
+            config.koveCanvasHeight = size.1
+            config.koveSafeHeight = koveSafeHeightValue()
+            config.koveWeatherEnabled = koveWeatherSwitch.isOn
+        }
         config.widthPhysicalMM = plan.iconWidthMM
         config.browserPerformance = selectedPerformance
         config.showTouches = showTouchesSwitch.isOn
@@ -1538,7 +1582,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
     @objc private func toggleReceiver() {
-        if running || waitingForNetwork { stop(); return }
+        if running || waitingForNetwork { koveAutoStartSuppressed = true; stop(); return }
         if !restartingAutomatically { networkRestartCount = 0 }
         clearStartupHint()
         updateCheckTask?.cancel()
@@ -1587,6 +1631,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             guard saveSettings(config) else { return }
             if keepAliveSwitch.isOn { keepAlive.start() }
             view.endEditing(true); running = true; modeControl.isEnabled = false; setEditing(false)
+            antBMS.recordingVehicleName = headUnitOutput.selectedTitle
+            antBMS.setReceiving(true)
             receiverPicker.isEnabled = false; receiverBrowser.stop()
             UIApplication.shared.isIdleTimerDisabled = true
             startButton.setTitle(CWL("停止 iPad 连接"), for: .normal)
@@ -1617,6 +1663,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if keepAliveSwitch.isOn { keepAlive.start() }
             view.endEditing(true)
             running = true; modeControl.isEnabled = false; setEditing(false)
+            antBMS.recordingVehicleName = headUnitOutput.selectedTitle
+            antBMS.setReceiving(true)
             startButton.setTitle(CWL("停止 CarPlay"), for: .normal)
             startButton.configuration?.image = UIImage(systemName: "stop.fill")
             statusLabel.text = CWL("正在启动本机 CarPlay…")
@@ -1652,7 +1700,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         sessionHasVehicleButton = CarPlayInfo.vehicleButtonSize(in: config) != nil
         if keepAliveSwitch.isOn { keepAlive.start() }
         view.endEditing(true)
-        running = true; modeControl.isEnabled = false; setEditing(false); startButton.setTitle(CWL("停止接收"), for: .normal)
+        running = true; modeControl.isEnabled = false; setEditing(false)
+        antBMS.recordingVehicleName = headUnitOutput.selectedTitle
+        antBMS.setReceiving(true)
+        startButton.setTitle(CWL("停止接收"), for: .normal)
         startButton.configuration?.image = UIImage(systemName: "stop.fill")
         UIApplication.shared.isIdleTimerDisabled = true; statusLabel.text = CWL("正在启动接收服务…")
         receiver.onListening = { [weak self] port in
@@ -1730,6 +1781,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     private func stop() {
+        antBMS.setReceiving(false)
         localStartupID = nil
         networkStartupTask?.cancel()
         networkStartupTask = nil
@@ -1875,6 +1927,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         resumeLocalVideo()
         pictureInPicture.sourceMayBeReady()
         if running, keepAliveSwitch.isOn { keepAlive.start() }
+        if !running, koveAutoStartSwitch.isOn {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.attemptKoveAutoStart(reason: "App 回到前台")
+            }
+        }
         if let reason = pendingRestartReason {
             pendingRestartReason = nil
             restartCarPlay(reason: reason, forPerformance: true)
@@ -2090,6 +2147,7 @@ extension ReceiverViewController {
         let migratedOutput = previousOutput.map { $0 == 1 ? HeadUnitOutput.carLife : .browser } ?? legacyOutput
         headUnitOutput.selectedSegmentIndex = (savedOutput.flatMap(HeadUnitOutput.init(rawValue:)) ?? migratedOutput).menuIndex
         headUnitOutput.addTarget(self, action: #selector(headUnitOutputChanged), for: .valueChanged)
+        configureKoveSettings()
         for (field, key) in [(zeehoAddressField, "zeehoAddress"), (zeehoSEPlusAddressField, "zeehoSEPlusAddress")] {
             field.text = defaults.string(forKey: key) ?? "192.168.0.1"
             field.keyboardType = .decimalPad
@@ -2782,6 +2840,248 @@ extension ReceiverViewController {
         }
     }
 
+
+    // MARK: 凯越输出设置
+
+    private func koveInt(_ field: UITextField, default fallback: Int) -> Int {
+        Int((field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) ?? fallback
+    }
+    private func koveCanvasSize() -> (width: Int, height: Int) {
+        let w = min(2560, max(320, koveInt(koveCanvasWidthField, default: 592)))
+        let h = min(2560, max(320, koveInt(koveCanvasHeightField, default: 800)))
+        return (w & ~1, h & ~1)
+    }
+    private func koveSafeHeightValue() -> Int {
+        let canvas = koveCanvasSize()
+        return min(canvas.height, max(240, koveInt(koveSafeHeightField, default: min(770, canvas.height))))
+    }
+    private func configureKoveSettings() {
+        let defaults = UserDefaults.standard
+        koveCanvasWidthField.text = String(defaults.object(forKey: "koveCanvasWidth") as? Int ?? 592)
+        koveCanvasHeightField.text = String(defaults.object(forKey: "koveCanvasHeight") as? Int ?? 800)
+        koveSafeHeightField.text = String(defaults.object(forKey: "koveSafeHeight") as? Int ?? 770)
+        koveWeatherSwitch.isOn = defaults.object(forKey: "koveWeatherEnabled") as? Bool ?? true
+        koveAutoStartSwitch.isOn = defaults.object(forKey: "koveAutoStart") as? Bool ?? false
+        koveAutoStopSwitch.isOn = defaults.object(forKey: "koveAutoStop") as? Bool ?? false
+        for field in [koveCanvasWidthField, koveCanvasHeightField, koveSafeHeightField] {
+            field.keyboardType = .numberPad
+            field.addTarget(self, action: #selector(koveSettingsChanged), for: .editingDidEnd)
+        }
+        koveSafePreset.addTarget(self, action: #selector(koveSafePresetChanged), for: .valueChanged)
+        koveWeatherSwitch.addTarget(self, action: #selector(koveWeatherChanged), for: .valueChanged)
+        koveAutoStartSwitch.addTarget(self, action: #selector(koveAutoStartChanged), for: .valueChanged)
+        koveAutoStopSwitch.addTarget(self, action: #selector(koveAutoStopChanged), for: .valueChanged)
+        koveWarningLabel.font = .preferredFont(forTextStyle: .footnote)
+        koveWarningLabel.textColor = .systemOrange
+        koveWarningLabel.numberOfLines = 0
+        let safe = koveSafeHeightValue()
+        koveSafePreset.selectedSegmentIndex = safe == 800 ? 0 : (safe == 770 ? 1 : 2)
+        koveSafeHeightField.isEnabled = koveSafePreset.selectedSegmentIndex == 2
+        updateKoveWarning()
+    }
+    private func updateKoveWarning() {
+        let size = koveCanvasSize()
+        let safe = koveSafeHeightValue()
+        if size.width != 592 || size.height != 800 {
+            koveWarningLabel.text = CWL("⚠ 凯越 800X 应保持 592×800；改动画布可能与车机 OK 不一致，出现拉伸/裁切。")
+        } else if safe != 770 {
+            koveWarningLabel.text = CWL("安全区高 {1}；车机底部状态栏约 30px，推荐 770。", [String(describing: safe)])
+        } else {
+            koveWarningLabel.text = CWL("画布 592×800，CarPlay 可视区 592×770。")
+        }
+    }
+    @objc private func koveSafePresetChanged() {
+        switch koveSafePreset.selectedSegmentIndex {
+        case 0: koveSafeHeightField.text = String(koveCanvasSize().height)
+        case 1: koveSafeHeightField.text = String(min(770, koveCanvasSize().height))
+        default:
+            // 自定义：先让用户输入，不立即按 770 回弹到预设。
+            koveSafeHeightField.isEnabled = true
+            return
+        }
+        koveSafeHeightField.isEnabled = false
+        saveKoveSettings()
+    }
+    @objc private func koveSettingsChanged() { saveKoveSettings() }
+    @objc private func koveWeatherChanged() {
+        UserDefaults.standard.set(koveWeatherSwitch.isOn, forKey: "koveWeatherEnabled")
+        if running { statusLabel.text = CWL("天气/海拔开关将在重启 CarPlay 后生效。") }
+        reloadVisibleSettings()
+    }
+    private func saveKoveSettings() {
+        let size = koveCanvasSize()
+        var preset = koveSafePreset.selectedSegmentIndex
+        if preset == 0 { koveSafeHeightField.text = String(size.height) }
+        if preset == 1 { koveSafeHeightField.text = String(min(770, size.height)) }
+        let safe = koveSafeHeightValue()
+        koveCanvasWidthField.text = String(size.width)
+        koveCanvasHeightField.text = String(size.height)
+        koveSafeHeightField.text = String(safe)
+        koveSafePreset.selectedSegmentIndex = preset
+        koveSafeHeightField.isEnabled = preset == 2
+        let defaults = UserDefaults.standard
+        defaults.set(size.width, forKey: "koveCanvasWidth")
+        defaults.set(size.height, forKey: "koveCanvasHeight")
+        defaults.set(safe, forKey: "koveSafeHeight")
+        defaults.set(koveWeatherSwitch.isOn, forKey: "koveWeatherEnabled")
+        defaults.set(koveAutoStartSwitch.isOn, forKey: "koveAutoStart")
+        defaults.set(koveAutoStopSwitch.isOn, forKey: "koveAutoStop")
+        updateKoveWarning()
+        if running {
+            statusLabel.text = CWL("凯越输出设置已保存；重启 CarPlay 后生效。")
+        } else {
+            updateVideoAspect()
+        }
+        reloadVisibleSettings()
+    }
+
+    // MARK: 凯越自动化
+
+    @objc private func koveAutoStartChanged() {
+        saveKoveSettings()
+        if koveAutoStartSwitch.isOn {
+            koveAutoStartSuppressed = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.attemptKoveAutoStart(reason: "自动启动开关打开")
+            }
+        }
+    }
+    @objc private func koveAutoStopChanged() {
+        saveKoveSettings()
+        if !koveAutoStopSwitch.isOn { koveAutoStopFailures = 0 }
+    }
+    private func isKoveSubnet() -> Bool {
+        guard let ip = ReceiverConfiguration.wifiIPv4Address() else { return false }
+        return ip.hasPrefix("192.168.13.")
+    }
+    private func attemptKoveAutoStart(reason: String) {
+        guard koveAutoStartSwitch.isOn, outputMode == .kove, modeControl.selectedSegmentIndex == 1,
+              !running, !waitingForNetwork, !koveAutoStartInFlight, !koveAutoStartSuppressed,
+              UIApplication.shared.applicationState == .active, identity != nil,
+              Date().timeIntervalSince(koveAutoStartLastAttempt) >= 3,
+              isKoveSubnet() else { return }
+        koveAutoStartLastAttempt = Date()
+        koveAutoStartInFlight = true
+        log(CWL("自动启动：检测到 192.168.13.x（{1}），探测车机…", [String(describing: reason)]))
+        probeKove { [weak self] reachable in
+            guard let self else { return }
+            self.koveAutoStartInFlight = false
+            guard reachable else {
+                self.log(CWL("自动启动：11113 无响应，先不启动"))
+                return
+            }
+            guard self.koveAutoStartSwitch.isOn, !self.koveAutoStartSuppressed,
+                  !self.running, !self.waitingForNetwork,
+                  self.outputMode == .kove, self.modeControl.selectedSegmentIndex == 1 else { return }
+            self.loadWiFiPassword()
+            if self.needsNetworkDetails, !self.openNetworkSwitch.isOn,
+               (self.passwordField.text ?? "").isEmpty {
+                self.log(CWL("自动启动跳过：没有可用的 Wi-Fi 密码"))
+                return
+            }
+            self.log(CWL("自动启动：车机 Wi-Fi 已确认，启动本机 CarPlay"))
+            self.toggleReceiver()
+        }
+    }
+    private func probeKove(timeout: TimeInterval = 1.5, completion: @escaping (Bool) -> Void) {
+        guard let port = NWEndpoint.Port(rawValue: 11113) else { completion(false); return }
+        let connection = NWConnection(host: NWEndpoint.Host("192.168.13.1"), port: port, using: .tcp)
+        let lock = NSLock()
+        var finished = false
+        func finish(_ ok: Bool) {
+            lock.lock()
+            if finished { lock.unlock(); return }
+            finished = true
+            lock.unlock()
+            connection.cancel()
+            DispatchQueue.main.async { completion(ok) }
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: finish(true)
+            case .failed, .cancelled: finish(false)
+            default: break
+            }
+        }
+        connection.start(queue: DispatchQueue(label: "CarWithin.koveProbe"))
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(false) }
+    }
+    private func stopKoveForNetworkLossIfNeeded() {
+        guard running, outputMode == .kove, modeControl.selectedSegmentIndex == 1,
+              koveAutoStopSwitch.isOn else { return }
+        log(CWL("自动停止：车机 Wi-Fi 已断开"))
+        stop()
+    }
+    private func checkKoveNetworkWhileRunning() {
+        guard running, outputMode == .kove, modeControl.selectedSegmentIndex == 1,
+              koveAutoStopSwitch.isOn else {
+            koveAutoStopFailures = 0
+            return
+        }
+        if isKoveSubnet() {
+            koveAutoStopFailures = 0
+            return
+        }
+        koveAutoStopFailures += 1
+        log(CWL("自动停止检查：本机 IP 已离开 192.168.13.x（{1}/2）", [String(describing: koveAutoStopFailures)]))
+        if koveAutoStopFailures >= 2 {
+            log(CWL("自动停止：车机 Wi-Fi 已断开"))
+            stop()
+        }
+    }
+
+    private func koveOutputSections() -> [SettingsSection] {
+        let size = koveCanvasSize()
+        let safe = koveSafeHeightValue()
+        return [
+            SettingsSection(CWL("画面"), footer: CWL("编码画布必须与车机 OK 参数一致；CarPlay 安全区只影响系统 UI 的可用高度。"), [
+                .field(CWL("编码画布宽"), koveCanvasWidthField, placeholder: "592"),
+                .field(CWL("编码画布高"), koveCanvasHeightField, placeholder: "800"),
+                .note(koveWarningLabel),
+                .control(CWL("CarPlay 安全区"), koveSafePreset),
+                .field(CWL("安全区高"), koveSafeHeightField, placeholder: "770"),
+                .info(CWL("CarPlay 可视区"), "\(size.width)×\(safe)")
+            ]),
+            SettingsSection(CWL("天气/海拔"), footer: CWL("连接车机后每 10 秒发送一次天气/海拔；关闭后不再发送。"), [
+                .control(CWL("每 10 秒刷新"), koveWeatherSwitch)
+            ]),
+            SettingsSection(CWL("自动化"), footer: CWL("仅本机 CarPlay + 凯越输出、App 在前台时生效。通过 192.168.13.x 和 11113 探测车机，不依赖 SSID。"), [
+                .control(CWL("连接车机 Wi-Fi 自动启动"), koveAutoStartSwitch),
+                .control(CWL("断开后自动停止"), koveAutoStopSwitch)
+            ]),
+            SettingsSection(CWL("工具"), [
+                .page(CWL("查看日志"), icon: ("doc.text.magnifyingglass", .systemBlue)) { [unowned self] in self.logPage() },
+                .action(CWL("导出日志"), icon: ("square.and.arrow.up", .systemTeal)) { [unowned self] in self.exportLog() },
+                .action(CWL("显示测试图"), icon: ("rectangle.grid.2x2", .systemPurple)) { [unowned self] in self.showKoveTestPattern() },
+                .action(CWL("恢复默认"), icon: ("arrow.counterclockwise", .systemOrange), destructive: true) { [unowned self] in self.restoreKoveDefaults() }
+            ])
+        ]
+    }
+    private func showKoveTestPattern() {
+        guard running, outputMode == .kove else { alert(CWL("请先启动凯越输出"), CWL("测试图需要车机已连接并收到 OK 参数。")); return }
+        receiver.showKoveTestPattern()
+        statusLabel.text = CWL("已发送 10 秒测试图：592×800，安全区 770。")
+    }
+    private func exportLog() {
+        let text = lines.joined(separator: "\n")
+        guard !text.isEmpty else { alert(CWL("暂无日志"), CWL("启动一次 CarPlay 后再导出。")); return }
+        let controller = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        if let popover = controller.popoverPresentationController { popover.sourceView = view; popover.sourceRect = view.bounds }
+        present(controller, animated: true)
+    }
+    private func restoreKoveDefaults() {
+        koveCanvasWidthField.text = "592"
+        koveCanvasHeightField.text = "800"
+        koveSafeHeightField.text = "770"
+        koveSafePreset.selectedSegmentIndex = 1
+        koveSafeHeightField.isEnabled = false
+        koveWeatherSwitch.isOn = true
+        koveAutoStartSwitch.isOn = false
+        koveAutoStopSwitch.isOn = false
+        saveKoveSettings()
+        alert(CWL("已恢复默认"), running ? CWL("重启 CarPlay 后使用 592×800 / 可视区 592×770。") : CWL("画布 592×800，CarPlay 可视区 592×770。"))
+    }
+
     // MARK: 输出方式
 
     fileprivate func headUnitPage() -> SettingsPageController {
@@ -2791,6 +3091,7 @@ extension ReceiverViewController {
             case .carLife: return carLifeOutputSections()
             case .airPlay: return airPlayOutputSections()
             case .tailing: return tailingOutputSections()
+            case .kove: return koveOutputSections()
             case .zeeho, .zeehoSEPlus, .zeehoAE2:
                 let name = outputMode == .zeehoAE2 ? "极核 AE2 Pro 5 寸" : outputMode == .zeehoSEPlus ? "极核 AE4 SE+ 升级版 5/5.5 寸" : CWL("极核 AE4 MAX2+ 6.2 寸")
                 var rows: [SettingsRow] = []

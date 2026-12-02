@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>凯越车机 · CarPlay 投屏（方案 A）</title>
+<style>
+  :root{
+    --bg:#0b0d12; --card:#141821; --card2:#1a1f2b; --line:#262d3a;
+    --text:#e8ecf3; --muted:#9aa4b5; --accent:#ffb020; --ok:#31c48d;
+    --danger:#f05252; --radius:14px;
+  }
+  @media (prefers-color-scheme: light){
+    :root{ --bg:#f4f6fa; --card:#ffffff; --card2:#f7f9fc; --line:#e3e8f0;
+           --text:#151a22; --muted:#5b6678; --accent:#b26b00; --ok:#0e9f6e; --danger:#c81e1e; }
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+       padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 28px);}
+  .wrap{max-width:760px;margin:0 auto}
+  header{padding:22px 0 10px}
+  h1{font-size:26px;line-height:1.25;margin:0 0 8px;letter-spacing:.2px}
+  .sub{color:var(--muted);font-size:14.5px;margin:0}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}
+  .chip{font-size:12.5px;padding:5px 10px;border-radius:999px;border:1px solid var(--line);
+        color:var(--muted);background:var(--card)}
+  .chip.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+  .chip.warn{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+  .bar{position:sticky;top:0;z-index:9;background:var(--bg);
+       backdrop-filter:saturate(160%) blur(12px);padding:10px 0;border-bottom:1px solid var(--line)}
+  @supports (background: color-mix(in srgb, red 50%, blue)){
+    .bar{background:color-mix(in srgb,var(--bg) 88%,transparent)}
+  }
+  .bar-inner{display:flex;align-items:center;gap:10px}
+  .track{flex:1;height:8px;border-radius:99px;background:var(--card2);overflow:hidden;border:1px solid var(--line)}
+  .fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent),#ffd166);transition:width .25s ease}
+  .pct{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted);min-width:42px;text-align:right}
+  button{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--line);
+         border-radius:10px;padding:8px 12px;cursor:pointer}
+  button:active{transform:scale(.98)}
+  section{margin-top:22px}
+  h2{font-size:19px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+  .num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;
+       border-radius:8px;background:var(--accent);color:#111;font-size:14px;font-weight:700}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+  .card + .card{margin-top:12px}
+  .muted{color:var(--muted)}
+  .small{font-size:13.5px}
+  ul,ol{padding-left:20px;margin:8px 0}
+  li{margin:6px 0}
+  label.check{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;background:var(--card2);
+              border:1px solid var(--line);border-radius:10px;margin:8px 0;cursor:pointer}
+  label.check input{width:22px;height:22px;margin:1px 0 0;flex:0 0 22px;accent-color:var(--ok)}
+  label.check.done{opacity:.62}
+  .callout{border-left:4px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--card));
+           padding:12px 14px;border-radius:10px;margin:12px 0}
+  .callout.danger{border-color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--card))}
+  .callout.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,var(--card))}
+  code,kbd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;
+           background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+  a{color:var(--accent);text-decoration:none}
+  a:active{opacity:.75}
+  details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 14px;margin:10px 0}
+  details summary{cursor:pointer;padding:13px 0;font-weight:600;list-style:none;display:flex;justify-content:space-between;gap:10px}
+  details summary::-webkit-details-marker{display:none}
+  details summary::after{content:"+";color:var(--muted);font-weight:400}
+  details[open] summary::after{content:"–"}
+  details .body{padding:0 0 14px;color:var(--muted);font-size:14.5px}
+  table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+  th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:13px}
+  .flow{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+  .flow .step{display:flex;gap:10px;align-items:flex-start;background:var(--card2);border:1px solid var(--line);
+              border-radius:10px;padding:11px 12px}
+  .flow .n{flex:0 0 24px;height:24px;border-radius:50%;background:var(--accent);color:#111;
+           display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}
+  footer{margin:28px 0 8px;color:var(--muted);font-size:12.5px;line-height:1.7}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+         background:#111;color:#fff;border:1px solid #333;padding:10px 16px;border-radius:999px;
+         font-size:14px;opacity:0;pointer-events:none;transition:.2s}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  @media print{
+    .bar,button,.toast,details summary::after{display:none!important}
+    body{background:#fff;color:#000}
+    .card,details,label.check{border-color:#ccc;background:#fff}
+    details .body{color:#333}
+    details[open] .body{display:block}
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="wrap bar-inner">
+    <div class="track" aria-hidden="true"><div class="fill" id="fill"></div></div>
+    <div class="pct" id="pct">0%</div>
+    <button id="reset" type="button">重置</button>
+  </div>
+</div>
+
+<div class="wrap">
+  <header>
+    <h1>把 CarPlay 投到凯越仪表<br><span class="muted" style="font-size:17px;font-weight:500">方案 A · 零开发速查</span></h1>
+    <p class="sub">CarWithin 在 iPhone 本机跑 CarPlay → 凯越/EYLINK 屏幕镜像 → 车机热点 → 仪表显示</p>
+    <div class="chips">
+      <span class="chip">iOS 16+</span>
+      <span class="chip">需自签名</span>
+      <span class="chip warn">实测前勿下结论</span>
+      <span class="chip">触控在手机</span>
+    </div>
+  </header>
+
+  <div class="callout">
+    <strong>先看结论：</strong>这不是原生 CarPlay 集成。车机只负责“显示”，操作仍在 iPhone；画面会经过两次编码，延迟约 300ms–1s；部分车型固件根本不支持镜像。
+  </div>
+
+  <section>
+    <h2><span class="num">0</span>开始前勾一遍</h2>
+    <div class="card">
+      <label class="check"><input type="checkbox" data-k="p1"><span>iPhone 为 iOS 16+，已装好 CarWithin（自签名）并能打开</span></label>
+      <label class="check"><input type="checkbox" data-k="p2"><span>已装 <a href="https://apps.apple.com/cn/app/id6744005526" target="_blank" rel="noopener">凯越机车</a>，备用 <a href="https://apps.apple.com/cn/app/id1569548864" target="_blank" rel="noopener">EYLINK</a></span></label>
+      <label class="check"><input type="checkbox" data-k="p3"><span>车机固件支持“手机互联 / 投屏 / 镜像”，知道怎么进这个界面</span></label>
+      <label class="check"><input type="checkbox" data-k="p4"><span>车机 Wi-Fi 热点可连、蓝牙可配对（SSID 常见 iteAP / EDG 开头）</span></label>
+      <label class="check"><input type="checkbox" data-k="p5"><span>关闭低电量模式、自动锁屏；测试时先停车</span></label>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">1</span>先验证原车镜像</h2>
+    <div class="card">
+      <ol>
+        <li>车机进入“手机互联 / 投屏”界面（多为长按手把按键 3 秒，以实车为准）。</li>
+        <li>iPhone 开蓝牙配对，Wi-Fi 加入车机热点（<code>iteAP</code> 等）。</li>
+        <li>打开凯越 App → 连接车辆 → 找到“屏幕镜像 / 手机投屏”。</li>
+        <li>点“开始镜像 / 开始直播”，允许录屏广播与本地网络权限。</li>
+        <li>看仪表是否出现手机画面。</li>
+      </ol>
+      <label class="check"><input type="checkbox" data-k="m1"><span>原车镜像成功（手机画面出现在仪表）</span></label>
+      <div class="callout danger small"><strong>不通就停：</strong>换 EYLINK 再试一次；仍不通说明该固件不支持镜像，方案 A 放弃，转方案 B/C。</div>
+      <p class="small muted">顺手记录：分辨率、比例（黑边/拉伸）、延迟、能否息屏。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">2</span>让 CarWithin 跑起 CarPlay</h2>
+    <div class="card">
+      <ol>
+        <li>打开 CarWithin →「Wi-Fi 与网络」保存当前 Wi-Fi。</li>
+        <li>「当前输出」选「浏览器」即可（不必真的开接收页），不要选 AirPlay。</li>
+        <li>点「启动 CarPlay」，允许通知 / 本地网络 / 蓝牙。</li>
+        <li>在 iPhone 上点按确认 CarPlay 可用，然后切全屏。</li>
+        <li>设置 → 画面：固定 <strong>1024×480、30 FPS、H.264</strong>；关闭“画质优先”。</li>
+        <li>设置 → 后台与画中画：关闭“自动开启画中画”。</li>
+      </ol>
+      <label class="check"><input type="checkbox" data-k="c1"><span>iPhone 上 CarPlay 可正常操作，已全屏</span></label>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">3</span>组合（顺序别反）</h2>
+    <div class="card">
+      <div class="callout ok small"><strong>先开广播，再切 CarPlay。</strong>否则仪表录到的是桌面。</div>
+      <div class="flow">
+        <div class="step"><span class="n">1</span><div>凯越/EYLINK 保持连接，点“开始镜像 / 开始直播”，确认状态栏有红色录制指示。</div></div>
+        <div class="step"><span class="n">2</span><div>不退出广播，直接切到 CarWithin，CarPlay 全屏。</div></div>
+        <div class="step"><span class="n">3</span><div>看仪表是否出现 CarPlay 画面。</div></div>
+      </div>
+      <label class="check"><input type="checkbox" data-k="d1"><span>仪表出现 CarPlay 主界面</span></label>
+      <label class="check"><input type="checkbox" data-k="d2"><span>导航可用，延迟可接受（≤1s）</span></label>
+      <label class="check"><input type="checkbox" data-k="d3"><span>声音方案已确定（车机蓝牙 / 手机 / 耳机）</span></label>
+      <label class="check"><input type="checkbox" data-k="d4"><span>连续 10 分钟不黑屏、断连 ≤1 次</span></label>
+    </div>
+  </section>
+
+  <section>
+    <h2>每次上车的固定流程</h2>
+    <div class="card">
+      <div class="flow">
+        <div class="step"><span class="n">1</span><div>车机进“手机互联”</div></div>
+        <div class="step"><span class="n">2</span><div>iPhone 开蓝牙 + 连车机热点</div></div>
+        <div class="step"><span class="n">3</span><div>凯越 App → 连车 → 开始镜像</div></div>
+        <div class="step"><span class="n">4</span><div>切 CarWithin → 启动 CarPlay → 全屏</div></div>
+        <div class="step"><span class="n">5</span><div>结束：停直播 → 退 CarPlay → 关互联</div></div>
+      </div>
+      <button id="copyFlow" type="button">复制这段流程</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>故障速查</h2>
+    <details><summary>仪表黑屏，手机正常</summary><div class="body">关画中画 → 关 HDR / 改 H.264 / 固定 1024×480 / 30fps → CarPlay 里切一次界面 → 重开广播 → 重启 App → 重启两台设备。</div></details>
+    <details><summary>仪表显示桌面或通知，不是 CarPlay</summary><div class="body">顺序反了：先开广播，再切 CarWithin 全屏。若仍不对，试“先全屏 CarPlay 再开广播”，两种都记录。</div></details>
+    <details><summary>比例拉伸 / 大黑边</summary><div class="body">CarWithin 固定分辨率改成接近仪表的值（常见 1024×480）；车机端选“原始比例/适应屏幕”；不要用拉伸凑。</div></details>
+    <details><summary>延迟大 / 卡顿</summary><div class="body">30fps、降分辨率、关画质优先、关后台 App、停车散热、避免暴晒与无线充电；热点支持 5GHz 就优先 5GHz。</div></details>
+    <details><summary>车机没声音</summary><div class="body">镜像只传画面。把 iPhone 蓝牙连车机音频（支持 A2DP 时），车机音源切蓝牙；通话/Siri 留在手机。回音就二选一。</div></details>
+    <details><summary>镜像 App 找不到车机</summary><div class="body">确认蓝牙已配对、Wi-Fi 已连 iteAP、车机停在互联界面；重启车机与 App；换 EYLINK；仍不行查固件是否支持。</div></details>
+    <details><summary>CarPlay 起不来 / 闪退</summary><div class="body">重存 Wi-Fi、关 VPN/代理、重启 App；确认签名没过期（免费证书约 7 天）；系统刚升级需等适配。</div></details>
+  </section>
+
+  <section>
+    <h2>三条路对比</h2>
+    <div class="card">
+      <table>
+        <tr><th>方案</th><th>成本</th><th>结果</th><th>主要风险</th></tr>
+        <tr><td><strong>A 镜像绕路</strong></td><td>0 开发</td><td>仪表看 CarPlay，触控在手机</td><td>双倍延迟；固件可能不支持；整屏直播隐私</td></tr>
+        <tr><td>B 定制 KoveOutput</td><td>约 1.2M–3M tokens</td><td>车机原生接收 CarPlay 流</td><td>需实机联调；iOS 私有 API 限制</td></tr>
+        <tr><td>C 换硬件</td><td>买 CarPlay 车机</td><td>独立 CarPlay 屏</td><td>另装屏、非原车 UI</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <div class="callout danger">
+    <strong>隐私提醒：</strong>镜像会把整块 iPhone 屏幕（含通知、短信、支付类 App）送到仪表。上车前开专注模式、隐藏通知预览；车机热点若是开放网络，同网设备可能看到画面。
+  </div>
+
+  <footer>
+    本页基于公开资料与凯越 APK 静态分析整理，未在实车验证；以实测为准。<br>
+    配套文件：操作手册 / 验证清单 CSV / 故障排查（同一目录）。<br>
+    生成于 2026-11-27。
+  </footer>
+</div>
+
+<div class="toast" id="toast">已复制</div>
+
+<script>
+(function(){
+  var KEY = "kove-plan-a-checks-v1";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll("input[type=checkbox][data-k]"));
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch(e){ saved = {}; }
+
+  function paint(){
+    var done = 0;
+    boxes.forEach(function(b){
+      var on = !!saved[b.dataset.k];
+      b.checked = on;
+      if (on) done++;
+      b.closest("label").classList.toggle("done", on);
+    });
+    var pct = boxes.length ? Math.round(done * 100 / boxes.length) : 0;
+    document.getElementById("fill").style.width = pct + "%";
+    document.getElementById("pct").textContent = pct + "%";
+  }
+
+  boxes.forEach(function(b){
+    b.addEventListener("change", function(){
+      saved[b.dataset.k] = b.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch(e){}
+      paint();
+    });
+  });
+
+  document.getElementById("reset").addEventListener("click", function(){
+    saved = {};
+    try { localStorage.removeItem(KEY); } catch(e){}
+    paint();
+  });
+
+  document.getElementById("copyFlow").addEventListener("click", function(){
+    var text =
+      "凯越 CarPlay 投屏（方案A）每次上车流程\n" +
+      "1. 车机进「手机互联」界面\n" +
+      "2. iPhone 开蓝牙 + 连车机热点（iteAP）\n" +
+      "3. 凯越App → 连车 → 开始镜像/直播\n" +
+      "4. 切 CarWithin → 启动 CarPlay → 全屏\n" +
+      "5. 结束：停直播 → 退 CarPlay → 关互联";
+    function toast(msg){
+      var t = document.getElementById("toast");
+      t.textContent = msg; t.classList.add("show");
+      setTimeout(function(){ t.classList.remove("show"); }, 1600);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){ toast("已复制"); },
+        function(){ fallback(text); });
+    } else { fallback(text); }
+    function fallback(t){
+      var ta = document.createElement("textarea");
+      ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); toast("已复制"); }
+      catch(e){ toast("复制失败，请手动选择"); }
+      document.body.removeChild(ta);
+    }
+  });
+
+  paint();
+})();
+</script>
+</body>
+</html>

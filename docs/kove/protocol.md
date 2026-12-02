@@ -1,0 +1,516 @@
+# 凯越（KOVE）车机投屏协议 · 详细文档
+
+> 适用对象：凯越机车仪表（实测车型 `KOVE-XXXXXX`，固件 `update.bin`，版本信息见仪表）
+> 协议代号：EY / Eryanet（易连），非 Miracast / CarPlay / CarLife / HiCar / ICCOA
+> 文档版本：v1.0（2026-11-27）
+> 实测平台：iPhone（iOS 27.2.1）+ 凯越 App；Mac 自定义发送端验证
+
+---
+
+## 0. 结论速查
+
+| 项目 | 结论 |
+|---|---|
+| 投屏方式 | 手机作为 TCP 客户端，连车机热点内的 11111（视频）和 11113（控制） |
+| 车机地址 | `192.168.13.1`（热点网关），手机 `192.168.13.x` |
+| 视频端口 | `11111`，帧头 `AA BB CC` |
+| 控制端口 | `11113`，帧头 `"EY"` + JSON |
+| 视频编码 | H.264 Main Profile，Level 3.1 |
+| 实测分辨率 | **592×800**（竖屏），30fps，2000kbps |
+| 音频 | 该链路**没有音频帧**；车机无喇叭，声音走手机/蓝牙 |
+| 激活 | 实测自定义客户端**不需要云端激活**即可出画；`activate` JSON 主要更新状态 |
+| 切页 | **没有自动切页指令**；连接后需要在仪表上按 **ESC** 切到导航/镜像页 |
+| 热点客户端数 | 实测同时只允许 **1 个** Wi-Fi 客户端 |
+| 协议版本 | 车机心跳 `{"ver":"2.0"}` |
+
+---
+
+## 1. 总体架构
+
+```
+┌────────────────────┐        Wi-Fi (车机热点)         ┌────────────────────┐
+│ 手机 / 自定义发送端 │  192.168.13.x  ───────────────► │ 凯越仪表            │
+│                    │                                 │ 192.168.13.1       │
+│  TCP 客户端        │  11111  视频（AA BB CC 帧）      │ FreeRTOS + AWTK    │
+│                    │  11113  控制（EY + JSON）        │ AMT630HV100        │
+└────────────────────┘                                 └────────────────────┘
+```
+
+- 车机是 **Wi-Fi AP + TCP 服务端**；手机是客户端。
+- 手机先连热点，再分别连 11113（控制）和 11111（视频）。
+- 车机不主动连手机；没有 mDNS/HTTP 投屏发现。
+- 仪表硬件：ArkMicro/开阳 **AMT630HV100**（Cortex-A5，约 600MHz），系统为 **FreeRTOS + FreeRTOS-Plus + AWTK**，**不是 Android**，不能安装 APK、不能用 ADB。
+
+---
+
+## 2. 设备发现与配网
+
+### 2.1 仪表二维码
+
+仪表「APP扫码连接WIFI」页面显示二维码，解码后：
+
+```
+http://125.122.33.184:8081/kove
+  ?device=KOVE-XXXXXX
+  &ssid=DIRECT-KOVE-XXXXXX
+  &pwd=<热点密码>
+  &name=KOVE-XXXXXX
+  &mac=<仪表MAC>
+  &IP=192.168.13.1
+  &port1=11111
+  &port2=11113
+  &key=<activeKey>
+  &w=592
+  &h=800
+```
+
+| 字段 | 含义 | 说明 |
+|---|---|---|
+| `device` / `name` | 设备名 | `KOVE-XXXXXX` |
+| `ssid` | 热点 SSID | 仪表屏幕可能省略 `DIRECT-` 前缀 |
+| `pwd` | 热点密码 | 设备默认密码（已脱敏） |
+| `mac` | 仪表 MAC | 设备标识（文档已脱敏，完整值见参考7） |
+| `IP` | 仪表地址 | 热点网关 |
+| `port1` | 视频端口 | 11111 |
+| `port2` | 控制端口 | 11113 |
+| `key` | activeKey | 32 位 hex，激活/OTA 用；**不是 Wi-Fi 密码**（文档已脱敏） |
+| `w` / `h` | 仪表分辨率 | 592×800 |
+
+> `key`/`mac` 是设备凭证；本文档已脱敏，完整值见 `参考7-仪表二维码解析.md`，不要公开分享。
+
+### 2.2 连接方式
+
+| 方式 | 说明 |
+|---|---|
+| 扫码/手动连热点 | iPhone/Android 都可；连上后直接 TCP，不依赖 BLE |
+| BLE 配网 | App 的另一种路径；App 用 BLE 发现设备、下发 Wi-Fi 信息，再走同样的 TCP |
+| Wi-Fi Direct/P2P | Android App 的 `name!=AP` 路径可能使用；iPhone 一般走手动连热点 |
+
+### 2.3 热点客户端数量
+
+实测：
+
+- iPhone 已连车机热点时，Mac 用 `networksetup -setairportnetwork` 加入返回 `-3913`；
+- Mac 已连时，iPhone 无法加入/投屏。
+
+→ 车机热点**同时只接受 1 个客户端**。抓包/调试时要么手机独占，要么用路由器中继。
+
+---
+
+## 3. 端口与帧格式
+
+### 3.1 端口
+
+| 端口 | 方向 | 用途 | 实测 |
+|---|---|---|---|
+| 11111 | 手机 → 车机 | 视频/镜像数据；车机回 OK、心跳 | 开放 |
+| 11113 | 手机 → 车机 | JSON 控制（天气/激活/停止） | 开放 |
+| 11112 | — | App 内定义 OTA/升级端口 | 车机未开放 |
+| 11115 | — | App 内测试端口 | 车机未开放 |
+| 18191 | PC 升级工具 → 车机 | GaugeUpdater OTA（UD3 帧） | 非投屏链路 |
+
+### 3.2 11111 视频帧
+
+```
+偏移  长度  字段        说明
+0     3     magic       0xAA 0xBB 0xCC
+3     1     func        功能码（见下表）
+4     2     seq         小端 u16；实测手机多为 0
+6     2     checksum    小端 u16；实测为 0（见 3.4）
+8     4     payloadLen  小端 u32
+12    N     payload     负载
+```
+
+功能码：
+
+| func | 名称 | 方向 | 说明 |
+|---|---|---|---|
+| 0x00 | VIDEO_DATA | 手机→车机 | 4 字节时间戳 + Annex-B H.264 |
+| 0x01 | AUDIO | 手机→车机 | App 定义，未在实测中出现 |
+| 0x02 | SSID | 手机→车机 | App 定义 |
+| 0x03 | PWD | 手机→车机 | App 定义 |
+| 0x04 | MIRROR_START | 手机→车机 | 4 字节宽高（小端 u16 ×2） |
+| 0x05 | MIRROR_STOP | 手机→车机 | 无负载 |
+| 0x06 | WIDTH_HEIGHT | 手机→车机 | 4 字节宽高，周期性发送 |
+| 0x07 | JPEG | 手机→车机 | 低码率/JPEG 模式，未实测 |
+| 0x0F | ACK/HEARTBEAT | 车机→手机 | JSON，实测 `{"ver":"2.0"}` |
+
+### 3.3 `MIRROR_START`（0x04）
+
+实测手机发送：
+
+```
+aa bb cc 04 00 00 00 00 04 00 00 00 9b 04 fc 09
+```
+
+payload `9b 04 fc 09` 按小端 u16：
+
+- `0x049b` = **1179**
+- `0x09fc` = **2556**
+
+即手机屏幕分辨率（手机），**不是编码分辨率**。实际编码由车机 OK 参数决定（592×800）。
+
+> 关键顺序：客户端连上 11111 后要**先发 `MIRROR_START`**，车机才会回 OK；如果先等 OK 再发，会死锁（实测车机不回）。
+
+### 3.4 `OK` 参数包
+
+车机收到 `MIRROR_START` 后回**裸 13 字节**（不是 `AA BB CC` 帧）：
+
+```
+4f 4b 50 02 20 03 50 02 20 03 1e d0 07
+```
+
+| 偏移 | 长度 | 字段 | 值 | 说明 |
+|---|---|---|---|---|
+| 0 | 2 | "OK" | `4f 4b` | 固定 |
+| 2 | 2 | portraitW | 592 | 竖屏宽 |
+| 4 | 2 | portraitH | 800 | 竖屏高 |
+| 6 | 2 | landscapeW | 592 | 横屏宽（实测同值） |
+| 8 | 2 | landscapeH | 800 | 横屏高（实测同值） |
+| 10 | 1 | fps | 30 | 帧率 |
+| 11 | 2 | bitrate | 2000 | kbps |
+
+→ 编码器必须按 **592×800 / 30fps / 2000kbps** 输出。
+
+### 3.5 `VIDEO_DATA`（0x00）
+
+payload：
+
+```
+偏移 长度 字段
+0    4     timestamp  小端 u32（毫秒；实测起始约 0x1c2ba599，非 0）
+4    N     Annex-B H.264（00 00 00 01 / 00 00 01 起始码）
+```
+
+实测开头：
+
+```
+aa bb cc 00 00 00 00 00 11 00 00 00
+99 a5 2b 1c 00 00 00 01 27 4d 00 1f ab 40 4a 0c b2   ← SPS
+```
+
+随后是 PPS（`00 00 00 01 28 ...`）和 IDR（`00 00 00 01 25 ...`）。
+
+### 3.6 `WIDTH_HEIGHT`（0x06）
+
+payload 4 字节（两个小端 u16），实测手机周期性发送：
+
+```
+fc 09 9b 04   → 2556, 1179
+9b 04 fc 09   → 1179, 2556
+```
+
+判断为屏幕方向切换时的宽高上报；接收端未强校验，可按需发送。
+
+### 3.7 心跳/ACK（0x0F）
+
+车机在 11111 上周期性发送（约 1.9–2.4 秒一次）：
+
+```
+aa bb cc 0f 00 00 00 00 0d 00 00 00 7b 22 76 65 72 22 3a 22 32 2e 30 22 7d
+payload = {"ver":"2.0"}
+```
+
+- 手机端把 `"ver"` 识别为心跳（`TopicKey.VERSION = "ver"`）；
+- 自定义客户端**不需要回复**，保持连接即可；
+- 车机在客户端连上后可能先发心跳，再回 OK；读取时要能区分心跳和 13 字节 OK。
+
+### 3.8 seq / checksum
+
+- 实测手机帧的 `seq` 多为 **0**，车机不回 ACK；自定义客户端用递增 seq 也能工作；
+- 实测 `checksum` 为 **0**，车机接受；App 内另有 `ChecksumUtils.calculateChecksum16Fast`（32 位小端字求和后折叠为 16 位），但投屏实际未使用；
+- 建议：**seq=0、checksum=0**，与真机一致。
+
+---
+
+## 4. 11113 控制通道（EY 帧）
+
+### 4.1 帧格式
+
+```
+偏移 长度 字段         说明
+0    2    magic        ASCII "EY" = 0x45 0x59
+2    4    jsonLen      大端 u32
+6    4    binLen       大端 u32
+10   J    json         UTF-8 JSON
+10+J B    binary       可选二进制（实测为 0）
+```
+
+示例（activate，29 字节 JSON）：
+
+```
+45 59 00 00 00 1d 00 00 00 00
+7b 22 74 79 70 65 22 3a 22 31 22 2c 22 66 75 6e 22 3a 22 61 63 74 69 76 61 74 65 22 7d
+```
+
+### 4.2 实测 JSON 消息
+
+手机 → 车机：
+
+| JSON | 长度 | 说明 |
+|---|---|---|
+| `{"fun":"time","data":{"timeZone":"8","timestamp":"..."}}` | ~60B | 时间同步 |
+| `{"fun":"curLocation","info":"..."}` | ~80B | 当前地点 |
+| `{"fun":"weather","data":{...}}` | ~1201B | 天气/海拔/预报；车机会立即更新仪表显示 |
+| `{"fun":"activate","type":"1"}` | 29B | 激活/状态上报 |
+| `{"fun":"mirror","type":"0"}` | ~30B | 停止镜像（实测停止时发送） |
+
+车机 → 手机：
+
+| JSON | 说明 |
+|---|---|
+| `{"fun":"funSwitch","data":["cross"]}` | 开启 cross 功能 |
+| `{"fun":"funSwitch","data":["lane"]}` | 开启车道 |
+| `{"fun":"funSwitch","data":["tbt"]}` | 开启 turn-by-turn |
+| `{"fun":"funSwitch","data":["tbt"]}` 等 | 连接后车机下发的能力开关 |
+
+App 内还定义了：
+
+- `mirrorControl`（type=1/0）：App 本地的投屏开关，触发 `ScreenRecorder` 开始/停止发帧；
+- `resetWifi`、`teamVoiceState`、`otaRecord` 等：非投屏主链路。
+
+### 4.3 11113 的生命周期
+
+实测真实 App：
+
+- 11113 连接后约 **1.2 秒**关闭；
+- 关闭后 11111 视频继续传输；
+- 天气/激活 JSON 只在开头发送一次（天气可能重复一次）；
+- 因此 11113 是**短连接控制通道**，不是长连接心跳通道。
+
+> 自定义发送端实测：保持 11113 打开也能推流 60 秒；但真机是短连接。建议按真机时序，发完控制消息后关闭，或至少不要依赖 11113 长连接。
+
+---
+
+## 5. 完整会话时序（真实抓包）
+
+```
+手机                                            车机
+ |                                               |
+ |-- TCP 11113 connect ------------------------>|
+ |-- EY weather ------------------------------>|
+ |-- EY activate type=1 ---------------------->|
+ |<-- EY funSwitch cross/lane/tbt -------------|
+ |-- (约 1.2s 后关闭 11113) ------------------->|
+ |                                               |
+ |-- TCP 11111 connect ------------------------>|
+ |-- AA BB CC 04 MIRROR_START (1179×2556) ---->|
+ |<-- 裸 13B OK (592×800/30fps/2000kbps) ------|
+ |<-- AA BB CC 0F {"ver":"2.0"} 心跳 ----------|  (每约 2s)
+ |-- AA BB CC 00 VIDEO_DATA (30fps) ---------->|
+ |-- AA BB CC 06 WIDTH_HEIGHT (周期) --------->|
+ |                                               |
+ |   （用户在仪表按 ESC，切到导航/镜像页）        |
+ |                                               |
+ |-- EY {"fun":"mirror","type":"0"} (停止) ---->|
+ |-- AA BB CC 05 MIRROR_STOP ------------------>|
+```
+
+### 5.1 实测媒体参数
+
+| 项目 | 值 |
+|---|---|
+| 编码 | H.264 Main Profile，Level 3.1 |
+| 分辨率 | 592×800 |
+| 帧率 | 30fps（实测 45.6s/1354 帧，约 29.7fps） |
+| 码率 | 2000kbps（车机 OK 指定） |
+| 实际流量 | 约 0.9–1.0Mbps |
+| 音频 | 无 |
+| 首帧 | SPS/PPS/IDR |
+
+---
+
+## 6. 参考实现
+
+### 6.1 最小发送端伪代码
+
+```python
+# 1) 控制通道
+ctrl = tcp_connect(192.168.13.1, 11113)
+send_ey({"fun":"weather","data":{...}})
+send_ey({"fun":"activate","type":"1"})
+# 可选：读 funSwitch；真机约 1.2s 后关闭
+
+# 2) 视频通道
+video = tcp_connect(192.168.13.1, 11111)
+
+# 关键：先发 MIRROR_START，车机才回 OK
+send_frame(video, func=0x04, payload=pack("<HH", 1179, 2556))
+
+# 读 OK：可能是裸 13 字节 "OK..."，也可能先来心跳
+ok = read_ok(video)   # OK + 592 + 800 + 592 + 800 + 30 + 2000
+
+# 3) 推流
+ts = 0
+for nal in h264_nals:
+    payload = pack("<I", ts) + nal
+    send_frame(video, func=0x00, payload=payload, seq=0)
+    ts += 33
+    if frame_count % 30 == 0:
+        send_frame(video, func=0x06, payload=pack("<HH", 2556, 1179))
+    sleep_until(30fps)
+
+# 4) 停止
+send_ey({"fun":"mirror","type":"0"})
+send_frame(video, func=0x05)
+```
+
+### 6.2 关键坑
+
+1. **必须先生 `MIRROR_START`**，再等 OK；顺序反了会死锁；
+2. OK 是**裸 13 字节**，不是 `AA BB CC` 帧，读取循环要同时处理心跳帧；
+3. 车机热点**只允许 1 个客户端**，Mac 和手机不能同时连；
+4. 仪表不会自动切页，**要按 ESC**；
+5. 编码分辨率以 OK 为准（592×800），不要用 `MIRROR_START` 的手机尺寸；
+6. 视频时间戳用毫秒 u32；起始值不要求与真机一致；
+7. 无音频；不要往 11111 发 AUDIO 帧。
+
+### 6.3 Python 原型
+
+见 `工具/kove_sender.py`，已实测可在 Mac 上让仪表出导航画面。
+
+### 6.4 CarWithin 的 `KoveOutput` 设计
+
+在 CarWithin 源码中新增独立输出模块（参考现有 `CfmotoOutput`/`NinebotOutput`）：
+
+```
+KoveOutput
+  - start(localAddress, targetAddress: 192.168.13.1)
+  - append(data, codec: .h264, keyframe)
+  - stop()
+
+会话流程：
+  11113: 发 weather/activate，收 funSwitch，短连接
+  11111: 发 MIRROR_START → 读 OK → 按 592×800/30fps 推流
+         处理 {"ver":"2.0"} 心跳
+         每 30 帧发 WIDTH_HEIGHT
+```
+
+接入点（源码）：
+
+- `App/NativeReceiver.swift`：新增 `KoveOutput` 实例、start、`media.onVideo` 里 append；
+- `App/ReceiverViewController.swift`：`HeadUnitOutput` 增加 `.kove`，菜单标题「凯越 KOVE」；`planDisplay` 返回 592×800/30/h264；新增地址输入/状态卡片；
+- `App/ReceiverConfiguration.swift`：增加 `koveAddress`；
+- 设置页提示用户：**启动后在仪表按 ESC 切到导航页**。
+
+---
+
+## 7. 激活、授权与安全
+
+### 7.1 activeKey
+
+- 二维码里的 `key` 是 App 的 `activeKey`；
+- App 用它调用云端 `https://cloud.eryanet.com/rcg/basic/useable/activate`；
+- OTA 文件名也会包含 `<mac>_<activeKey>_<carAppId>_ota`；
+- **不在 EY 帧中传输**（实测 11113/11111 都没有 key 字段）。
+
+### 7.2 实测是否需要激活
+
+- 自定义客户端只发 `weather` + `activate type=1`，**没有 activeKey、没有云端请求**；
+- 仪表更新天气/海拔，按 ESC 后**正常显示视频**；
+- 因此在该设备/固件上，**视频显示不依赖云端激活**；
+- 固件中存在 `[CtrlService]configMirror: authroization failed` 字样，说明某些镜像配置/控制路径有授权逻辑，但本次 EY 投屏链路未触发；
+- 不同固件/车型可能有差异，保留此风险。
+
+### 7.3 安全提醒
+
+- 二维码包含 Wi-Fi 密码和 activeKey，等同设备凭证；
+- 热点密码为设备默认值（已脱敏），建议修改（若仪表支持）；
+- 抓包/H.264 含位置和屏幕内容，注意隐私；
+- 车机热点无客户端隔离/认证，同一热点内可被连接，注意停车环境。
+
+---
+
+## 8. 仪表操作与显示
+
+- 连接后仪表可能停留在主界面（海拔/天气），**只更新天气，不显示视频**；
+- 需要按仪表 **ESC** 键切到「导航/镜像」页，视频才显示；
+- 实测无“自动切页”命令；凯越 App 也需要手动按 ESC；
+- 车机无喇叭，投屏链路无音频；声音走手机扬声器或蓝牙耳机/头盔。
+
+---
+
+## 9. 固件与 OTA（非投屏主链路，供背景参考）
+
+| 项目 | 内容 |
+|---|---|
+| 仪表固件 | `assets/update.bin`（UPDF 容器，约 36MB）+ `SS805A.hex`（MCU） |
+| 升级工具 | GaugeUpdater（PC/Android）通过 TCP **18191**，UD3 帧（`55 44 33`） |
+| 云端 OTA | `POST https://cloud.eryanet.com/eota/v1/app/check/version`、`/pkg/download`（需 token/appId） |
+| 仪表系统 | FreeRTOS + FreeRTOS-Plus（TCP/FAT/CLI/POSIX）+ AWTK GUI + Vivante OpenVG/GLES |
+| 无线 | RTL871X Wi-Fi 驱动；BLE 由 App 侧 GATT 服务 `0000aaa0-...` 发现 |
+
+> 仪表不是 Android，不能安装 APK/ADB；自定义投屏必须走 EY 协议。
+
+---
+
+## 10. 未解决/待验证
+
+| 项目 | 状态 |
+|---|---|
+| 自动切页命令 | 未发现；实测手动 ESC |
+| 触摸回传 | 固件有 `sendTouchEvent`/`configMirror` 痕迹；EY 链路未观察到触摸包 |
+| 音频 | 未发现 AUDIO 帧；车机无喇叭 |
+| JPEG 模式 | App 定义 func 0x07，bitRate 420/422 时可能启用；未实测 |
+| checksum 校验 | 实测 0 可通过；完整算法未在车机侧验证 |
+| BLE 控制/授权 | `configMirror` 授权逻辑未抓取；BLE 特征值/命令待补 |
+| 多客户端 | 实测单客户端；是否固件限制待确认 |
+| 不同固件 | `ver` 字段可能变化；未做多版本对比 |
+| 11112/11115 | App 定义存在，车机未开放/用途待确认 |
+
+---
+
+## 11. 证据与复现
+
+### 11.1 文件
+
+| 文件 | 内容 |
+|---|---|
+| `证据/kove_session.pcapng` | 真实 iPhone→车机 20 秒完整会话 |
+| `证据/kove_real.h264` | 592×800，368 帧真实导航视频 |
+| `证据/carplay_cast.h264` | CarPlay/凯越 App 45 秒会话，1354 帧 |
+| `参考7-仪表二维码解析.md` | 二维码字段与含义 |
+| `参考8-真实投屏会话抓包分析.md` | OK 参数、心跳、H.264 分析 |
+| `参考9-自定义发送端验证.md` | 不依赖凯越 App 的发送端验证 |
+| `工具/kove_sender.py` | 可运行的 EY 发送端原型 |
+| `工具/probe_gauge.py` | 被动读取 11111/11113 |
+| `工具/mac_headunit/fake_headunit.py` | 假车机（592×800，OK/心跳） |
+
+### 11.2 抓包方法（iPhone）
+
+```bash
+# 安装 pymobiledevice3（Python 3.10+）
+python3 -m venv /tmp/pymd
+/tmp/pymd/bin/pip install pymobiledevice3
+
+# USB 连接 iPhone，信任电脑
+/tmp/pymd/bin/pymobiledevice3 pcap --interface en0 --out kove.pcapng
+```
+
+- 不需要 Xcode、不需要越狱、不需要开发者模式（实测 pcap 可抓）；
+- 抓包时 iPhone 必须是车机热点唯一客户端；
+- 抓到的 pcapng 可用 Wireshark/tshark 分析，或 `pymobiledevice3` 自带输出。
+
+### 11.3 复现发送端
+
+```bash
+# Mac 连车机热点（iPhone 必须断开）
+python3 工具/kove_sender.py --host 192.168.13.1 \
+  --h264 证据/kove_real.h264 --seconds 20
+```
+
+然后在仪表按 ESC 切到导航页。
+
+---
+
+## 12. 版本记录
+
+| 日期 | 版本 | 变更 |
+|---|---|---|
+| 2026-11-27 | v1.0 | 首版：基于凯越 App 反编译、iPhone pcap、Mac 发送端实测整理 |
+
+---
+
+## 13. 免责声明
+
+本文档基于对自有设备、公开 App 和本地抓包的分析，仅用于个人设备互操作与研究。协议可能随固件/App 版本变化；请勿用于未经授权的设备、绕过付费/认证或商业分发。文中的 Wi-Fi 密码、MAC、activeKey 等属于设备凭证，请自行妥善保管。
