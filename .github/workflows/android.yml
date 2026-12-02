@@ -37,20 +37,29 @@ jobs:
           ./gradlew --no-daemon assembleDebug
       - name: Collect APK
         run: |
-          mkdir -p out
-          cp android/app/build/outputs/apk/debug/app-debug.apk out/CarWithin-Kove-Android-debug.apk
-          ls -lh out
+          set -euxo pipefail
+          VER=$(sed -n 's/.*versionName *= *"\(.*\)".*/\1/p' android/app/build.gradle.kts | head -1)
+          test -n "$VER"
+          NAME="CarWithin-Android-${VER}-debug.apk"
+          mkdir -p dist/android
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/android/$NAME"
+          {
+            echo "ARTIFACT_VER=$VER"
+            echo "APK_NAME=$NAME"
+          } >> "$GITHUB_ENV"
+          ls -lh dist/android
       - uses: actions/upload-artifact@v4
         with:
-          name: CarWithin-Kove-Android-debug
-          path: out/CarWithin-Kove-Android-debug.apk
+          name: CarWithin-Android-${{ env.ARTIFACT_VER }}-debug
+          path: dist/android/${{ env.APK_NAME }}
       - name: Publish APK to android-artifacts branch
         run: |
+          set -euxo pipefail
           git config user.name "CarWithin CI"
           git config user.email "actions@users.noreply.github.com"
+          cp "dist/android/$APK_NAME" "./$APK_NAME"
           git checkout --orphan android-artifacts
           git rm -rf . >/dev/null 2>&1 || true
-          cp out/CarWithin-Kove-Android-debug.apk .
-          git add CarWithin-Kove-Android-debug.apk
-          git commit -m "Android debug APK ${GITHUB_SHA::7}"
+          git add -f "$APK_NAME"
+          git commit -m "Android debug: ${APK_NAME} (${GITHUB_SHA::7})"
           git push origin HEAD:android-artifacts --force

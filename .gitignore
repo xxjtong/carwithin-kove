@@ -2,6 +2,8 @@
 build/
 DerivedData/
 Payload/
+dist/
+out/
 *.ipa
 *.xcarchive
 

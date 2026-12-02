@@ -24,6 +24,7 @@
 | 车机协议 | EY：TCP **11111**（视频）+ **11113**（控制） |
 | CarPlay 安全区 | **592×770**（顶部 0，底部 30） |
 | 天气/海拔 | **每 10 秒**刷新 |
+| 实车验收 | **1.0.7.3 已回归通过**（iPhone + 800X，2026-12-03；长时间运行/其他固件仍待验证） |
 
 版本规则：以后每次修改，最后一位 +1（1.0.7.3、1.0.7.4……），`CFBundleVersion` 同步 +1。
 
@@ -78,23 +79,28 @@ REPO=xxjtong/carwithin-kove
 gh workflow run build.yml -R "$REPO" --ref main
 gh run watch <run-id> -R "$REPO" --exit-status
 
-# 2) 下载未签名 IPA
-gh run download <run-id> -R "$REPO" -n CarWithin-unsigned -D /tmp/ipa
-unzip -q /tmp/ipa/CarWithin-unsigned.ipa -d /tmp/ipa/root
-/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" \
-  /tmp/ipa/root/Payload/TDSCarKit.app/Info.plist
+# 2) 下载未签名 IPA 到本地产物目录（artifact 名与文件名都带版本号）
+VER=1.0.7.3
+gh run download <run-id> -R "$REPO" -n "CarWithin-${VER}-unsigned" -D dist/ios
 
-# 3) 注入配件认证（取自官方或上一版 IPA）
+# 3) 注入配件认证（取自官方或上一版 IPA），生成可侧载的 identity 包
+unzip -q "dist/ios/CarWithin-${VER}-unsigned.ipa" -d /tmp/ipa/root
 APP=/tmp/ipa/root/Payload/TDSCarKit.app
+/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" \
+  "$APP/Info.plist"
 cp identity/certificate.p7b identity/leaf.cer identity/private.x963 "$APP/"
-(cd /tmp/ipa/root && zip -qry /tmp/CarWithin-KOVE-unsigned.ipa Payload)
+(cd /tmp/ipa/root && zip -qry "/tmp/CarWithin-${VER}-identity.ipa" Payload)
+mv "/tmp/CarWithin-${VER}-identity.ipa" dist/ios/
 
 # 4) 用 Sideloadly 签名安装（GUI 或 headless 队列，见 TOOLING §6）
-open -a /Applications/Sideloadly.app /tmp/CarWithin-KOVE-unsigned.ipa
+open -a /Applications/Sideloadly.app "dist/ios/CarWithin-${VER}-identity.ipa"
 
 # 5) 设备侧核对
 ideviceinstaller list --user -b <bundle-id>
 ```
+
+> 产物命名与目录规范见 [TOOLING.md §4.1](TOOLING.md)：`dist/ios/CarWithin-<版本>-unsigned.ipa`（CI 原始）、
+> `dist/ios/CarWithin-<版本>-identity.ipa`（已注身份）、`dist/android/CarWithin-Android-<版本>-debug.apk`。
 
 > CI 产物**不含** `certificate.p7b` / `leaf.cer` / `private.x963`，不注入时 CarPlay 无法通过配件认证。
 > 身份文件、IPA、pcap、H.264 证据不要提交仓库（`.gitignore` 已覆盖）。
@@ -169,7 +175,7 @@ Android 的编码画布默认 592×770（可在输出设置改为 592×800 并�
 | 版本 | 变更 |
 |---|---|
 | Android 1.0.7-kove9 | 当前 Android 版本；TWC 天气码、5 秒停止巡检、release APK |
-| 1.0.7.3 | 天气图标改用官方 TWC 图标码，补齐预报/AQI/能见度等字段 |
+| 1.0.7.3 | 天气图标改用官方 TWC 图标码，补齐预报/AQI/能见度等字段；**800X 实车回归通过** |
 | 1.0.7.2 | 「凯越 800X 硬汉」移到「凯越」分组首位 |
 | 1.0.7.1 | 合并上游 1.0.7；保留 EY 输出，BMS 骑行记录改用上游实现 |
 | 1.0.5.13 | 版本号规则；包含 EY H.264、天气/海拔、安全区 592×770、菜单改名 |

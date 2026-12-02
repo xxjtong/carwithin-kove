@@ -174,20 +174,20 @@ var koveWeatherEnabled = true
 - `CFBundleVersion`：`22`
 - 定位权限说明加入“读取 Wi-Fi 名称、海拔和本地天气”。
 
-### 3.6 `.github/workflows/build.yml`
+### 3.6 `.github/workflows/build.yml` / `android.yml`
 
-- macOS 15 + Xcode；
-- `xcodebuild` 未签名 Release IPA；
-- 打包 `Payload/TDSCarKit.app`；
-- 上传 artifact，并强制推送到 `artifacts` 分支；
-- `permissions: contents: write`；
-- 这样可绕过 Azure artifact 下载重置。
+- macOS 15 + Xcode；`xcodebuild` 未签名 Release IPA；打包 `Payload/TDSCarKit.app`；
+- 安卓侧 Ubuntu + JDK 21 + SDK 37，`assembleDebug`；
+- 产物统一命名并落 `dist/ios/`、`dist/android/`（版本号从 `Info.plist` / `versionName` 读取，
+  规则见 `docs/TOOLING.md` §4.1）；
+- 上传 artifact，并强制推送到 `artifacts` / `android-artifacts` 分支（根目录平铺单文件）；
+- `permissions: contents: write`；这样可绕过 Azure artifact 下载重置。
 
 ### 3.7 `.gitignore`
 
 排除：
 
-- `build/`、`Payload/`、`*.ipa`；
+- `build/`、`Payload/`、`dist/`、`out/`、`*.ipa`、`*.apk`；
 - 身份文件 `certificate.p7b`、`leaf.cer`、`private.x963`；
 - pcap/H.264 证据；
 - `.DS_Store`。
@@ -229,7 +229,8 @@ var koveWeatherEnabled = true
 | `docs/README.md` | 文档索引与维护约定 |
 | `CHANGELOG.md` | iOS / Android 统一变更记录 |
 | `docs/KOVE-800X.md` | 使用手册：iOS / Android、构建/签名、限制 |
-| `docs/TOOLING.md` | 构建、CI、签名、安装、上游合并完整命令 |
+| `docs/TOOLING.md` | 构建、CI、签名、安装、上游合并完整命令（§4.1 产物命名与目录） |
+| `dist/ios/` `dist/android/` | 本地产物目录（不入库）：IPA、APK |
 | `docs/kove/android-port.md` | Android 移植说明与验证记录 |
 | `docs/kove/protocol.md` | EY 协议详细参考 |
 | `docs/kove/protocol.docx` | Word 版协议 |

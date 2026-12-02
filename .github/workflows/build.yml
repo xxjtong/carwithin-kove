@@ -38,17 +38,25 @@ jobs:
           set -euxo pipefail
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
           test -n "$APP"
-          rm -rf Payload
-          mkdir Payload
+          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD_NO=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          NAME="CarWithin-${VER}-unsigned.ipa"
+          rm -rf Payload dist
+          mkdir -p Payload dist/ios
           cp -R "$APP" Payload/
-          zip -qry CarWithin-unsigned.ipa Payload
-          ls -lh CarWithin-unsigned.ipa
+          zip -qry "dist/ios/$NAME" Payload
+          {
+            echo "ARTIFACT_VER=$VER"
+            echo "ARTIFACT_BUILD=$BUILD_NO"
+            echo "IPA_NAME=$NAME"
+          } >> "$GITHUB_ENV"
+          ls -lh "dist/ios/$NAME"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CarWithin-unsigned
-          path: CarWithin-unsigned.ipa
+          name: CarWithin-${{ env.ARTIFACT_VER }}-unsigned
+          path: dist/ios/${{ env.IPA_NAME }}
           if-no-files-found: error
 
       - name: Publish IPA to artifacts branch
@@ -56,10 +64,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euxo pipefail
+          cp "dist/ios/$IPA_NAME" "./$IPA_NAME"
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git checkout --orphan artifacts
           git rm -rf . || true
-          git add CarWithin-unsigned.ipa
-          git commit -m "CI build ${GITHUB_RUN_NUMBER}"
+          git add -f "$IPA_NAME"
+          git commit -m "CI build ${GITHUB_RUN_NUMBER}: ${IPA_NAME}"
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:artifacts

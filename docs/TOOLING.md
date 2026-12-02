@@ -124,7 +124,25 @@ git tag -a v1.0.7.1 -m "merged upstream v1.0.7" && git push origin v1.0.7.1
 工作流：`.github/workflows/build.yml`（iOS）、`.github/workflows/android.yml`（安卓）。
 
 - iOS：push 到 `main` 或手动 `workflow_dispatch`；`xcodebuild -sdk iphoneos -configuration Release`，未签名 IPA。
-- 产物同时上传 artifact 并强推到 `artifacts` 分支。
+- Android：push 到 `main` 且改动 `android/**`，或手动触发；`assembleDebug`。
+- 两端产物都先落到本地 `dist/`，再上传 artifact 并强推到 `artifacts` / `android-artifacts` 分支。
+
+### 4.1 产物命名与目录
+
+命名沿用上游 `<产品>-<版本>-<限定>` 的写法，版本号从构件本身读（iOS `CFBundleShortVersionString`、Android `versionName`），由 CI 自动写进文件名，不手工改：
+
+| 类型 | 文件名 | 生成位置 | 发布位置 |
+|---|---|---|---|
+| iOS 未签名（CI） | `CarWithin-<iOS版本>-unsigned.ipa` | `dist/ios/` | `artifacts` 分支根目录 |
+| iOS 已注入配件身份 | `CarWithin-<iOS版本>-identity.ipa` | `dist/ios/` | 仅本机，不入库 |
+| Android debug（CI） | `CarWithin-Android-<安卓版本>-debug.apk` | `dist/android/` | `android-artifacts` 分支根目录 |
+| Android release（本地） | `CarWithin-Android-<安卓版本>.apk` | `dist/android/` | 仅本机，不入库 |
+
+- `<iOS版本>` 形如 `1.0.7.3`（四段），`<安卓版本>` 形如 `1.0.7-kove9`。
+- 示例：`CarWithin-1.0.7.3-unsigned.ipa`、`CarWithin-Android-1.0.7-kove9-debug.apk`。
+- `dist/` 已进 `.gitignore`，仓库不存二进制；历史版本查两个 `*-artifacts` 分支。
+- 分支根目录保持平铺单文件（不带子目录），这样才能 `git show origin/<分支>:<文件名>` 直接取。
+- `identity` 表示已注入 `certificate.p7b` / `leaf.cer` / `private.x963`，**代码仍未签名**，装之前仍要用 Sideloadly 签名。
 
 ```bash
 REPO=xxjtong/carwithin-kove
@@ -136,12 +154,13 @@ gh workflow run build.yml -R "$REPO" --ref main
 gh run list --workflow=build.yml -R "$REPO" --limit 3
 gh run watch <run-id> -R "$REPO" --exit-status --interval 15
 
-# 下载产物
-gh run download <run-id> -R "$REPO" -n CarWithin-unsigned -D /tmp/ipa
+# 下载产物（artifact 名带版本号，先看一眼最新版）
+gh run download <run-id> -R "$REPO" -n CarWithin-1.0.7.3-unsigned -D dist/ios
 
-# 或直接从 artifacts 分支取
+# 或直接从 artifacts 分支取（文件名同 CI 产物）
 git fetch origin artifacts
-git show origin/artifacts:CarWithin-unsigned.ipa > /tmp/CarWithin-unsigned.ipa
+VER=1.0.7.3
+git show "origin/artifacts:CarWithin-${VER}-unsigned.ipa" > "dist/ios/CarWithin-${VER}-unsigned.ipa"
 ```
 
 `-R` 必须显式指定仓库：本机同时配置了 `origin`（fork）与 `upstream`，`gh` 可能默认选到 `xmz28/CarWithin`。
@@ -156,7 +175,8 @@ gh run view <run-id> -R "$REPO" --job=<job-id> --log | grep -nE "error:|warning:
 ### 产物校验
 
 ```bash
-unzip -q /tmp/ipa/CarWithin-unsigned.ipa -d /tmp/ipa/root
+VER=1.0.7.3
+unzip -q "dist/ios/CarWithin-${VER}-unsigned.ipa" -d /tmp/ipa/root
 APP=/tmp/ipa/root/Payload/TDSCarKit.app
 /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" \
   -c "Print :CFBundleIdentifier" "$APP/Info.plist"
@@ -181,13 +201,15 @@ CI 产物**不含**配件认证文件。需要从官方 IPA 或上一版已安�
 - `private.x963`
 
 ```bash
-unzip -q CarWithin-unsigned.ipa -d root
-APP=root/Payload/TDSCarKit.app
+VER=1.0.7.3
+unzip -q "dist/ios/CarWithin-${VER}-unsigned.ipa" -d /tmp/ipa/root2
+APP=/tmp/ipa/root2/Payload/TDSCarKit.app
 cp identity/certificate.p7b identity/leaf.cer identity/private.x963 "$APP/"
-(cd root && zip -qry ../CarWithin-KOVE-unsigned.ipa Payload)
+(cd /tmp/ipa/root2 && zip -qry "../CarWithin-${VER}-identity.ipa" Payload)
+mkdir -p dist/ios && mv "/tmp/ipa/CarWithin-${VER}-identity.ipa" dist/ios/
 
 # 校验
-unzip -l CarWithin-KOVE-unsigned.ipa | grep -E "certificate.p7b|leaf.cer|private.x963"
+unzip -l "dist/ios/CarWithin-${VER}-identity.ipa" | grep -E "certificate.p7b|leaf.cer|private.x963"
 openssl x509 -inform DER -in identity/leaf.cer -noout -subject -dates
 # 期望：O=Apple Inc., OU=Apple Accessories；有效期到 2049
 ```
@@ -203,7 +225,7 @@ openssl x509 -inform DER -in identity/leaf.cer -noout -subject -dates
 ### 6.1 图形界面（推荐，需要人工点一次）
 
 ```bash
-open -a /Applications/Sideloadly.app /path/to/CarWithin-KOVE-unsigned.ipa
+open -a /Applications/Sideloadly.app "dist/ios/CarWithin-1.0.7.3-identity.ipa"
 ```
 
 在窗口里确认设备与 Apple ID，点 **Start**。日志出现 `Installing: 100% InstallComplete`、`Processing succeeded` 即完成。
@@ -220,7 +242,7 @@ Sideloadly 是单实例应用，支持无界面入队：
 
 ```bash
 DB="$HOME/Library/Application Support/sideloadly/installations.db"
-IPA=/path/to/CarWithin-KOVE-unsigned.ipa
+IPA="dist/ios/CarWithin-1.0.7.3-identity.ipa"
 MD5=$(md5 -q "$IPA"); SIZE=$(stat -f%z "$IPA")
 cp "$IPA" "$HOME/Library/Caches/sideloadly/$MD5.ipa"
 
@@ -343,11 +365,11 @@ adb reverse tcp:11113 tcp:21113
 REPO=xxjtong/carwithin-kove
 gh run list --workflow=android.yml -R "$REPO" --limit 3
 gh workflow run android.yml -R "$REPO" --ref main
-gh run download <run-id> -R "$REPO" -n CarWithin-Kove-Android-debug -D /tmp/apk
+gh run download <run-id> -R "$REPO" -n CarWithin-Android-1.0.7-kove9-debug -D dist/android
 ```
 
 - `android.yml`：Ubuntu + JDK 21 + SDK 37 + build-tools 36.0.0，执行 `assembleDebug`；
-- APK 上传 artifact，并强推到 `android-artifacts` 分支；
+- APK 命名 `CarWithin-Android-<versionName>-debug.apk`，落到 `dist/android/`，上传 artifact 并强推到 `android-artifacts` 分支；
 - release 包由本地 Gradle 构建（keystore 在 `工具/CarWithin/android/keys/`，不入库）。
 
 ### 7.5 常见问题
@@ -383,7 +405,7 @@ REPO=xxjtong/carwithin-kove
 # 构建
 gh workflow run build.yml -R "$REPO" --ref main
 gh run watch <id> -R "$REPO" --exit-status
-gh run download <id> -R "$REPO" -n CarWithin-unsigned
+gh run download <id> -R "$REPO" -n CarWithin-1.0.7.3-unsigned -D dist/ios
 
 # 校验
 plutil -lint App/Info.plist

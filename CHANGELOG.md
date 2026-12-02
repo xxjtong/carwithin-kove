@@ -7,6 +7,24 @@
 
 ---
 
+## 2026-12-03
+
+### 构建与产物（iOS / Android）
+
+- **统一产物命名**，版本号由 CI 从构件读取，不再手写文件名：
+  - iOS：`CarWithin-<CFBundleShortVersionString>-unsigned.ipa`（如 `CarWithin-1.0.7.3-unsigned.ipa`）；
+    注入配件认证后为 `CarWithin-<版本>-identity.ipa`。
+  - Android：`CarWithin-Android-<versionName>-debug.apk`（如 `CarWithin-Android-1.0.7-kove9-debug.apk`）；
+    本地 release 为 `CarWithin-Android-<版本>.apk`。
+- **统一输出目录**：两端产物先落本地 `dist/ios/`、`dist/android/`（已进 `.gitignore`），
+  再上传 artifact 并强推到 `artifacts` / `android-artifacts` 分支；分支根目录保持平铺单文件。
+- artifact 名称同步带版本号（`CarWithin-<版本>-unsigned`、`CarWithin-Android-<版本>-debug`），
+  下载时不再出现同名覆盖。
+- 工作区根目录整理出 `dist/`（产物）与 `archive/`（历史与厂商原件），根目录只留仓库与资料。
+- 文档：`docs/TOOLING.md` 新增 §4.1「产物命名与目录」；`docs/KOVE-800X.md` §3 构建命令同步新路径。
+
+---
+
 ## 2026-12-02
 
 ### iOS 1.0.7.3（Build 22）
@@ -17,6 +35,9 @@
 - 按官方报文补齐字段：`forecastList`（7 天）、`aqi`、`visibility`、`pressure`、
   `wind`（中文风向 + 风级）、`uv`（弱/中等/强…）；AQI 来自 Open-Meteo 空气质量接口。
 - 请求失败时保留上一份天气，不再发送缺字段的兜底报文。
+- **实车回归通过**：iPhone + 凯越 800X，按验收清单验证握手/出画/30fps/声音、592×770 安全区、
+  天气/海拔、Wi-Fi 自动启停、测试图、日志导出、画中画，暂未发现问题；
+  长时间连续运行、反复断连重连与其他固件批次仍未覆盖。
 
 ### iOS 1.0.7.2（Build 21）
 
