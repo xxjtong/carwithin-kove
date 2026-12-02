@@ -138,7 +138,7 @@ class ProjectionService : Service() {
         }
         val target = Target("KOVE-800X", "02:00:00:00:00:01")
         val next = P2pController.Route(target, "wlan0", local,
-            Inet4Address.getByName("192.168.13.1"), null)
+            Inet4Address.getByName("192.168.13.1") as Inet4Address, null)
         route = next
         mutableState.update { it.copy(connected = true, connecting = false,
             connection = "已连接 凯越 800X（192.168.13.1）") }

@@ -12,7 +12,8 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     NINEBOT_FIVE("九号 5 寸", StreamProfile.defaults()),
     NINEBOT_SEVEN("九号 7 寸（实验）", StreamProfile.sevenInch()),
     TAILING("台铃 4.3 寸", StreamProfile.tailing43()),
-    ZEEHO("极核 6.2 寸", StreamProfile.zeeho62());
+    ZEEHO("极核 6.2 寸", StreamProfile.zeeho62()),
+    KOVE("凯越 800X 硬汉", StreamProfile.kove800());
 
     val supportsVehicleBle get() = this == NINEBOT_JPEG || this == NINEBOT_FIVE || this == NINEBOT_SEVEN
 
