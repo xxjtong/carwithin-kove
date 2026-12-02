@@ -12,8 +12,8 @@
 
 | 项目 | 值 |
 |---|---|
-| 显示版本 | **1.0.7.1** |
-| Build | 20 |
+| 显示版本 | **1.0.7.2** |
+| Build | 21 |
 | 基线 | CarWithin 1.0.7（已合并上游 `v1.0.7`） |
 | 输出菜单名 | **凯越 800X 硬汉** |
 | 编码 | H.264 Main，**592×800 @30fps**，约 2000kbps |
@@ -36,7 +36,7 @@
 | `App/ReceiverConfiguration.swift` | 新增 `koveEnabled` |
 | `App/CarPlayInfo.swift` | 凯越输出时 CarPlay 安全区 592×770（顶 0/底 30），Dock 不被仪表底栏完全遮住 |
 | `App/Info.plist` | 定位说明改为“读取 Wi-Fi 名称、海拔和本地天气” |
-| `App/Info.plist` | 版本 1.0.7.1 / Build 20 |
+| `App/Info.plist` | 版本 1.0.7.2 / Build 21 |
 
 ### 协议行为
 
@@ -153,6 +153,7 @@ zip -qry CarWithin-KOVE-unsigned.ipa Payload
 
 | 版本 | 变更 |
 |---|---|
+| 1.0.7.2 | 「凯越 800X 硬汉」移到「凯越」分组首位 |
 | 1.0.7.1 | 合并上游 1.0.7；保留 EY 输出，BMS 骑行记录改用上游实现 |
 | 1.0.5.13 | 版本号规则；包含 EY H.264、天气/海拔、安全区 592×770、菜单改名 |
 | 1.0.5.12 | 每分钟天气/海拔 |
