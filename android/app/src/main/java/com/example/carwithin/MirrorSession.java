@@ -58,6 +58,7 @@ public final class MirrorSession {
         if(koveConnection!=null)koveConnection.stop();
 
     }
+    public void startKoveWeather(){KoveConnection k=kove;if(k!=null)k.startWeather();}
     private DatagramSocket socket(int port) throws Exception {
         DatagramSocket s=new DatagramSocket(null);
         try {
@@ -74,7 +75,7 @@ public final class MirrorSession {
         boolean zeeho=profile.transport()==StreamProfile.Transport.ZEEHO_TCP && route!=null;
         boolean koveMode=profile.transport()==StreamProfile.Transport.KOVE_TCP && route!=null;
         TailingConnection pxc=zeeho?new TailingConnection(context,route,profile,listener):null;
-        KoveConnection koveConn=koveMode?new KoveConnection(context,profile,listener::log):null;
+        KoveConnection koveConn=koveMode?new KoveConnection(context,profile,route.remote().getHostAddress(),listener::log):null;
         tailing=pxc;
         kove=koveConn;
         MediaCodec codec=null;GpuEncoderSurface gpu=null;Bitmap bitmap=null;FileOutputStream saved=null;
@@ -164,7 +165,7 @@ public final class MirrorSession {
             while(!stopped && (!self || SystemClock.elapsedRealtime()-began<3000)) {
                 long now=SystemClock.elapsedRealtime();
                 if((kcpRef==null || kcpRef.waitSnd()<256) && inFlight.size()<2 && FramePacing.shouldSubmit(now,nextFrame,lastSubmittedAt,source.hasFreshFrame(),profile.fps())) {
-                    if(now>=nextSync) {Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);codec.setParameters(b);nextSync=now+500;}
+                    if(now>=nextSync || (koveConn!=null && koveConn.takeKeyframeRequest())) {Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);codec.setParameters(b);nextSync=now+500;}
                     long drawStartedNs=SystemClock.elapsedRealtimeNanos();
                     int input=source.draw(canvas,paint,submitted)?(gpu!=null?0:codec.dequeueInputBuffer(0)):-1;
                     if(input>=0) {
@@ -266,7 +267,7 @@ public final class MirrorSession {
                     long elapsed=Math.max(1,now-lastStatsAt);
                     String rates=String.format(Locale.US,"来源 %.1f FPS · 编码 %.1f FPS",(sourceFrames-lastSourceFrames)*1000.0/elapsed,(frames-lastEncodedFrames)*1000.0/elapsed);
                     listener.stats((self?"本机自检":"发送中")+" · "+rates+"\n累计编码 "+frames+" 帧 · "+((zeeho||koveMode)?"TCP":"RTP")+" "+packets[0]+" 包 / "+bytes[0]/1024+" KiB\n"+
-                        (self?"未发送网络数据":zeeho?"仪表已请求 "+packets[0]+" 帧": "仪表 RTCP 回应 "+replies+" 次"+(lastReply==0?"；尚无回应":"；距上次 "+(now-lastReply)/1000+" 秒")));
+                        (self?"未发送网络数据":koveMode?"凯越 TCP 已发送 "+packets[0]+" 帧":zeeho?"仪表已请求 "+packets[0]+" 帧": "仪表 RTCP 回应 "+replies+" 次"+(lastReply==0?"；尚无回应":"；距上次 "+(now-lastReply)/1000+" 秒")));
                     listener.log("FPS："+rates+"，目标 "+profile.fps()+" FPS");
                     if(kcpRef!=null)listener.log("KCP待确认/排队："+kcpRef.waitSnd()+"段");
                     listener.log(String.format(Locale.US,"手机耗时：画面合成+输入准备 %.1f ms/帧，编码提交至输出 %.1f ms/帧，待编码 %d 帧（非端到端延迟）",

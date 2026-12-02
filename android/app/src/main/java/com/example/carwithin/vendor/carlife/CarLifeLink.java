@@ -129,6 +129,7 @@ public final class CarLifeLink {
     // --------------------------------------------------------------- 状态
 
     private final Callback callback;
+    private final boolean carWith;
     private final int reqWidth;
     private final int reqHeight;
     private final int reqFps;
@@ -170,7 +171,12 @@ public final class CarLifeLink {
     private final AtomicLong videoFrames = new AtomicLong();
 
     public CarLifeLink(Callback callback, int width, int height, int fps) {
+        this(callback, width, height, fps, false);
+    }
+
+    public CarLifeLink(Callback callback, int width, int height, int fps, boolean carWith) {
         this.callback = callback;
+        this.carWith = carWith;
         this.reqWidth = width;
         this.reqHeight = height;
         this.reqFps = fps;
@@ -319,7 +325,7 @@ public final class CarLifeLink {
         daemon("carlife-hello", () -> {
             sleep(120);
             try {
-                sendCmd(MSG_VERSION, new Proto.Writer().int32(1, 4).int32(2, 0).toByteArray());
+                sendCmd(MSG_VERSION, new Proto.Writer().int32(1, 4).int32(2, carWith ? 1 : 0).toByteArray());
             } catch (IOException e) {
                 d("发送版本协商失败：" + e);
             }
@@ -591,10 +597,20 @@ public final class CarLifeLink {
 
     private void askContentEncryption() {
         try {
-            Proto.Writer feature = new Proto.Writer().str(1, "CONTENT_ENCRYPTION").int32(2, 1);
-            Proto.Writer body = new Proto.Writer().int32(1, 1).message(2, feature.toByteArray());
+            java.util.List<String[]> features = new java.util.ArrayList<>();
+            features.add(new String[]{"CONTENT_ENCRYPTION", "1"});
+            if (carWith) {
+                // CarWith 4.1：使用手机麦克风，并关闭分辨率二次协商。
+                features.add(new String[]{"VOICE_MIC", "1"});
+                features.add(new String[]{"DISABLE_RESOLUTION_OPTION", "1"});
+            }
+            Proto.Writer body = new Proto.Writer().int32(1, features.size());
+            for (String[] feature : features) {
+                Proto.Writer entry = new Proto.Writer().str(1, feature[0]).int32(2, Integer.parseInt(feature[1]));
+                body.message(2, entry.toByteArray());
+            }
             sendCmd(MSG_FEATURES, body.toByteArray());
-            state("已声明内容加密能力");
+            state(carWith ? "已声明 CarWith 4.1 能力" : "已声明内容加密能力");
         } catch (IOException e) {
             d("发送能力声明失败：" + e);
         }

@@ -111,6 +111,7 @@ internal class InstrumentOutput(
 
     fun run() = session.run()
     fun stop() = session.stop()
+    fun startKoveWeather() = session.startKoveWeather()
 
     companion object {
         const val WIDTH = 848

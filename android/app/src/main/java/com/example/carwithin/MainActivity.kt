@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.remember
 import androidx.compose.material3.Button
@@ -42,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -126,6 +128,17 @@ class MainActivity : ComponentActivity() {
             projection = null
         }
     }
+    private val locationPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        fineLocationGranted = hasFineLocation()
+        if (fineLocationGranted) {
+            projection?.record("定位权限已授予，天气/海拔将开始上报")
+            projection?.refreshKoveWeather()
+        } else {
+            projection?.record("未授予精确定位权限，天气/海拔不可用")
+        }
+    }
+    private var fineLocationGranted by mutableStateOf(false)
+    private var locationAsked = false
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
             stateModel() == InstrumentModel.KOVE) {
@@ -155,6 +168,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun hasFineLocation(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun ensureLocationPermission() {
+        fineLocationGranted = hasFineLocation()
+        if (fineLocationGranted) {
+            projection?.record("定位权限已授予，天气/海拔将开始上报")
+            projection?.refreshKoveWeather()
+            return
+        }
+        locationPermissions.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ))
+    }
+
     private fun requestVehicleAccess(vehicle: NinebotVehicle? = null) {
         val scan = vehicle == null
         val missing = NinebotVehicleBle.permissions(scan).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -176,6 +205,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        fineLocationGranted = hasFineLocation()
+        if (!locationAsked && stateModel() == InstrumentModel.KOVE &&
+            projection?.koveWeatherEnabled() == true && !fineLocationGranted) {
+            locationAsked = true
+            ensureLocationPermission()
+        }
         resumed = true
     }
 
@@ -453,6 +488,12 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     Group("连接日志") {
+                                        Setting(Icons.Outlined.Share, Blue, "导出日志", "生成文本并分享") {
+                                            shareLogs(state.logs)
+                                        }
+                                        Rule()
+                                        Setting(Icons.Outlined.Close, Red, "清空日志") { service?.clearLogs() }
+                                        Rule()
                                         if (state.logs.isEmpty()) Text("暂无日志", Modifier.padding(16.dp))
                                         else state.logs.forEach { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
                                             style = MaterialTheme.typography.bodySmall) }
@@ -570,8 +611,9 @@ class MainActivity : ComponentActivity() {
                     onClick = {
                         if (state.carLifeRunning) service.stopCarLife()
                         else {
+                            val carWith = launchCarWithEntryIfPresent()
                             service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
-                            openCarPlus(this@MainActivity, service)
+                            if (!carWith) openCarPlus(this@MainActivity, service)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -625,6 +667,7 @@ class MainActivity : ComponentActivity() {
                 InstrumentModel.entries.forEach { model ->
                     DropdownMenuItem(text = { Text(model.title) }, onClick = {
                         service.selectModel(model)
+                        if (model == InstrumentModel.KOVE) ensureLocationPermission()
                         expanded = false
                     })
                 }
@@ -635,6 +678,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Output(service: ProjectionService, state: ProjectionState) {
         var editingArea by remember(state.model) { mutableStateOf(false) }
+        var editingCanvas by remember(state.model) { mutableStateOf(false) }
+        var editingHost by remember(state.model) { mutableStateOf(false) }
+        var weatherOn by remember(state.model) { mutableStateOf(service.koveWeatherEnabled()) }
+        var autoStart by remember(state.model) { mutableStateOf(service.koveAutoStart()) }
+        var autoStop by remember(state.model) { mutableStateOf(service.koveAutoStop()) }
         Group("输出设置") {
             ModelSelector(service, state)
             Rule()
@@ -643,8 +691,50 @@ class MainActivity : ComponentActivity() {
             Setting(Icons.Outlined.CheckCircle, Blue, state.connection)
             if (state.model == InstrumentModel.KOVE) {
                 Rule()
+                Setting(Icons.Outlined.Build, Indigo, "编码画布",
+                    "${service.koveCanvasWidth()} × ${service.koveCanvasHeight()}",
+                    enabled = !state.outputRunning) { editingCanvas = true }
+                Rule()
+                Setting(Icons.Outlined.Info, Blue, "天气 / 海拔（每 10 秒）", trailing = {
+                    Switch(checked = weatherOn, onCheckedChange = {
+                        weatherOn = it
+                        service.saveKoveWeather(it)
+                        if (it) ensureLocationPermission()
+                    })
+                })
+                Rule()
+                Setting(Icons.Outlined.Info, Blue, "定位权限",
+                    if (fineLocationGranted) "已授予" else "未授予（天气/海拔需要）") {
+                    ensureLocationPermission()
+                }
+                Rule()
+                Setting(Icons.Outlined.Refresh, Blue, "连车机 Wi-Fi 自动启动", trailing = {
+                    Switch(checked = autoStart, onCheckedChange = {
+                        autoStart = it
+                        service.saveKoveAutoStart(it)
+                    })
+                })
+                Rule()
+                Setting(Icons.Outlined.Close, Blue, "断开 Wi-Fi 自动停止", trailing = {
+                    Switch(checked = autoStop, onCheckedChange = {
+                        autoStop = it
+                        service.saveKoveAutoStop(it)
+                    })
+                })
+                Rule()
                 Setting(Icons.Outlined.Refresh, Blue, "重新检测凯越车机 Wi-Fi", "需先在系统 Wi-Fi 连接 192.168.13.x 热点") {
                     service.connectKove()
+                }
+                Rule()
+                Setting(Icons.Outlined.Build, Gray, "恢复凯越默认设置", "592×770 / 天气开 / 自动启停开") {
+                    service.resetKoveSettings()
+                    weatherOn = true
+                    autoStart = true
+                    autoStop = true
+                }
+                if (BuildConfig.DEBUG) {
+                    Rule()
+                    Setting(Icons.Outlined.Info, Purple, "车机地址（调试）", service.koveHost()) { editingHost = true }
                 }
             } else if (!state.connected && !state.connecting) {
                 Rule()
@@ -677,23 +767,109 @@ class MainActivity : ComponentActivity() {
             if (state.outputRunning) {
                 Setting(ImageVector.vectorResource(R.drawable.ic_stop_screen), Red, "停止仪表投屏") { service.pauseOutput() }
             } else {
-                Setting(Icons.Outlined.PlayArrow, Blue, "投送 CarLife", enabled = state.connected && state.carLifeRunning) {
-                    service.startOutput(false)
-                }
-                Rule()
                 Setting(ImageVector.vectorResource(R.drawable.ic_test_grid), Orange, "动态测试图", enabled = state.connected) { service.startOutput(true) }
             }
+        }
+        if (state.model == InstrumentModel.KOVE) {
+            Text("CarLife 来源：首页点“启动本机 CarLife”后自动拉起 CarWith/Car+ 并开始投屏；800X 无触控，交互在 CarWithin 预览上完成。",
+                Modifier.padding(horizontal = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         Text(if (state.model == InstrumentModel.KOVE)
             "凯越 800X：先在系统 Wi-Fi 连接车机热点（192.168.13.x），再点“重新检测凯越车机 Wi-Fi”。"
         else "让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         if (editingArea) {
-            OutputDisplayAreaDialog(state.model, service.displayArea(state.model), dismiss = { editingArea = false }) {
+            val profile = service.profileFor(state.model)
+            OutputDisplayAreaDialog(state.model, profile.width(), profile.height(),
+                service.displayArea(state.model), dismiss = { editingArea = false }) {
                 service.saveDisplayArea(state.model, it)
                 editingArea = false
             }
         }
+        if (editingCanvas) {
+            KoveCanvasDialog(service.koveCanvasWidth(), service.koveCanvasHeight(),
+                dismiss = { editingCanvas = false }) { width, height ->
+                service.saveKoveCanvas(width, height)
+                editingCanvas = false
+            }
+        }
+        if (editingHost) {
+            KoveHostDialog(service.koveHost(), dismiss = { editingHost = false }) { host ->
+                service.saveKoveHost(host)
+                editingHost = false
+            }
+        }
+    }
+
+    @Composable
+    private fun KoveCanvasDialog(
+        initialWidth: Int,
+        initialHeight: Int,
+        dismiss: () -> Unit,
+        apply: (Int, Int) -> Unit,
+    ) {
+        var width by remember { mutableIntStateOf(initialWidth) }
+        var height by remember { mutableIntStateOf(initialHeight) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("凯越编码画布") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("推荐 592 × 770；非推荐尺寸可能被车机拒绝或黑屏。修改后需重新投送。",
+                        style = MaterialTheme.typography.bodySmall)
+                    CanvasSizeControl("宽", width, KoveSettings.MIN_SIZE, KoveSettings.MAX_SIZE) { width = it }
+                    CanvasSizeControl("高", height, KoveSettings.MIN_SIZE, KoveSettings.MAX_SIZE) { height = it }
+                    Row {
+                        TextButton(onClick = { width = 592; height = 770 }) { Text("推荐 592×770") }
+                        TextButton(onClick = { width = 592; height = 800 }) { Text("592×800") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { apply(width, height) }) { Text("应用") } },
+            dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+        )
+    }
+
+    @Composable
+    private fun CanvasSizeControl(label: String, value: Int, minimum: Int, maximum: Int, set: (Int) -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("$label  $value px", Modifier.weight(1f))
+            TextButton(enabled = value > minimum, onClick = { set((value - 16).coerceAtLeast(minimum)) }) { Text("缩小") }
+            TextButton(enabled = value < maximum, onClick = { set((value + 16).coerceAtMost(maximum)) }) { Text("增大") }
+        }
+    }
+
+    private fun launchCarWithEntryIfPresent(): Boolean {
+        val pkg = "com.miui.carlink"
+        val installed = runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess
+        if (!installed) return false
+        val intent = Intent().setComponent(ComponentName(pkg, "$pkg.castfwk.usb.CarlifeAdbActivity"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { startActivity(intent); true }
+            .onFailure { android.widget.Toast.makeText(this, "无法打开 CarWith 的 CarLife 入口", android.widget.Toast.LENGTH_SHORT).show() }
+            .getOrDefault(false)
+    }
+
+    @Composable
+    private fun KoveHostDialog(current: String, dismiss: () -> Unit, apply: (String) -> Unit) {
+        var text by remember { mutableStateOf(current) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("凯越车机地址") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true,
+                        label = { Text("IP 地址") })
+                    Text("默认 192.168.13.1。调试时改为 127.0.0.1 并配合 adb reverse tcp:11111 / tcp:11113，可连接电脑上的假车机。",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { apply(text.ifBlank { KoveSettings.DEFAULT_HOST }) }) { Text("应用") }
+            },
+            dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+        )
     }
 
     @Composable
@@ -735,6 +911,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun shareLogs(logs: List<String>) {
+        val model = projection?.state?.value?.model?.title ?: "-"
+        val text = buildString {
+            appendLine("CarWithin Android " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
+            appendLine(Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")")
+            appendLine("当前输出：" + model)
+            appendLine("---- 连接日志（新→旧）----")
+            logs.forEach { appendLine(it) }
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "CarWithin 连接日志")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching { startActivity(Intent.createChooser(send, "导出日志")) }
+            .onFailure {
+                android.widget.Toast.makeText(this, "没有可用于分享的应用", android.widget.Toast.LENGTH_SHORT).show()
+            }
     }
 
     private fun open(url: String, action: String = Intent.ACTION_VIEW) {

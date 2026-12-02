@@ -33,12 +33,12 @@ internal data class OutputDisplayArea(val left: Int = 0, val right: Int = 0, val
 @Composable
 internal fun OutputDisplayAreaDialog(
     model: InstrumentModel,
+    width: Int,
+    height: Int,
     initial: OutputDisplayArea,
     dismiss: () -> Unit,
     apply: (OutputDisplayArea) -> Unit,
 ) {
-    val width = model.profile.width()
-    val height = model.profile.height()
     var area by remember(model, initial) { mutableStateOf(initial) }
     val green = MaterialTheme.colorScheme.tertiary
     AlertDialog(
@@ -57,7 +57,18 @@ internal fun OutputDisplayAreaDialog(
                 MarginControl("右", area.right, width - area.left - OutputDisplayArea.MIN_SIZE) { area = area.copy(right = it) }
                 MarginControl("上", area.top, height - area.bottom - OutputDisplayArea.MIN_SIZE) { area = area.copy(top = it) }
                 MarginControl("下", area.bottom, height - area.top - OutputDisplayArea.MIN_SIZE) { area = area.copy(bottom = it) }
-                TextButton(onClick = { area = OutputDisplayArea() }) { Text("恢复默认") }
+                if (model == InstrumentModel.KOVE) {
+                    Row {
+                        TextButton(onClick = { area = OutputDisplayArea() }) { Text("完整 ${width}×${height}") }
+                        if (height > 770) {
+                            TextButton(onClick = { area = OutputDisplayArea(bottom = height - 770) }) {
+                                Text("安全区 ${width}×770")
+                            }
+                        }
+                    }
+                } else {
+                    TextButton(onClick = { area = OutputDisplayArea() }) { Text("恢复默认") }
+                }
             }
         },
         confirmButton = { TextButton(onClick = { apply(area) }) { Text("应用") } },

@@ -5,14 +5,21 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.p2p.WifiP2pDevice
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.content.pm.ServiceInfo
 import android.view.Surface
 import com.example.carwithin.vendor.carlife.CarLifeLink
 import com.example.carwithin.vendor.media.H264Decoder
@@ -66,10 +73,21 @@ class ProjectionService : Service() {
     private var canReconnectVehicleWifi = false
     private var pendingVehicleTarget: Target? = null
     private val settings by lazy { getSharedPreferences("projection", MODE_PRIVATE) }
+    private var koveManualStop = false
+    private var koveNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var koveRetries = 0
+    private var koveAutoStopFailures = 0
+    private val koveNetworkWatchdog = object : Runnable {
+        override fun run() {
+            checkKoveNetworkWhileRunning()
+            main.postDelayed(this, 5000)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
 
+        migrateKoveCanvasDefault()
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
         mutableState.update {
             it.copy(fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
@@ -105,6 +123,8 @@ class ProjectionService : Service() {
         })
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "投屏会话", NotificationManager.IMPORTANCE_LOW))
+        registerKoveNetwork()
+        main.postDelayed(koveNetworkWatchdog, 5000)
     }
 
     override fun onBind(intent: Intent): IBinder = LocalBinder()
@@ -121,14 +141,19 @@ class ProjectionService : Service() {
 
     internal fun selectModel(model: InstrumentModel) {
         if (state.value.connecting || route != null || needsVehicleNavigation) return
-        mutableState.update { it.copy(model = model, width = model.profile.width(), height = model.profile.height()) }
+        val profile = profileFor(model)
+        mutableState.update { it.copy(model = model, width = profile.width(), height = profile.height()) }
         settings.edit().putString("model", model.name).apply()
-        if (model == InstrumentModel.KOVE) connectKove()
+        if (model == InstrumentModel.KOVE) {
+            connectKove()
+            main.post { refreshKoveNetwork("选择凯越") }
+        }
     }
 
     /** 凯越 800X 是普通 2.4G AP，不走 P2P；手机需先手动连到车机 Wi-Fi。 */
     internal fun connectKove() {
         if (state.value.model != InstrumentModel.KOVE) return
+        koveManualStop = false
         val local = koveLocalAddress()
         if (local == null) {
             mutableState.update { it.copy(connected = false, connecting = false,
@@ -136,17 +161,42 @@ class ProjectionService : Service() {
             record("凯越：未找到 192.168.13.x 的本机地址；请先在系统 Wi-Fi 中连接车机热点")
             return
         }
+        val host = koveHost()
         val target = Target("KOVE-800X", "02:00:00:00:00:01")
         val next = P2pController.Route(target, "wlan0", local,
-            Inet4Address.getByName("192.168.13.1") as Inet4Address, null)
+            Inet4Address.getByName(host) as Inet4Address, null)
         route = next
-        mutableState.update { it.copy(connected = true, connecting = false,
-            connection = "已连接 凯越 800X（192.168.13.1）") }
-        record("凯越：本机 " + local.hostAddress + " → 192.168.13.1:11111/11113")
-        if (autoOutput) startOutput(false)
+        val label = if (host == KoveSettings.DEFAULT_HOST) "凯越 800X（$host）" else "凯越 800X（调试 $host）"
+        mutableState.update { it.copy(connected = true, connecting = false, connection = "已连接 $label") }
+        record("凯越：本机 " + local.hostAddress + " → " + host + ":11111/11113")
+        if (autoOutput && output == null) startOutput(false)
+    }
+
+    /** 旧版本默认画布是 592×800；升级后一次性迁移到 592×770。 */
+    private fun migrateKoveCanvasDefault() {
+        if (settings.getBoolean("kove_canvas_770", false)) return
+        val width = settings.getInt(KoveSettings.CANVAS_WIDTH, KoveSettings.DEFAULT_WIDTH)
+        val height = settings.getInt(KoveSettings.CANVAS_HEIGHT, 800)
+        if (width == 592 && height == 800) {
+            settings.edit().putInt(KoveSettings.CANVAS_HEIGHT, KoveSettings.DEFAULT_HEIGHT).apply()
+        }
+        settings.edit().putBoolean("kove_canvas_770", true).apply()
     }
 
     private fun koveLocalAddress(): Inet4Address? {
+        // 调试模式：车机地址不是默认网关时，用回环地址配合 adb reverse 在本机联调。
+        if (koveHost() != KoveSettings.DEFAULT_HOST) {
+            return runCatching { Inet4Address.getByName("127.0.0.1") as Inet4Address }.getOrNull()
+        }
+        // 优先看当前活动网络的地址和默认网关：兼容网关 192.168.13.1 但本机 IP 不在同前缀的情况。
+        runCatching {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val properties = cm?.activeNetwork?.let { cm.getLinkProperties(it) }
+            val addresses = properties?.linkAddresses?.map { it.address }?.filterIsInstance<Inet4Address>().orEmpty()
+            addresses.firstOrNull { it.hostAddress?.startsWith("192.168.13.") == true }?.let { return it }
+            val gateway = properties?.routes?.any { it.gateway?.hostAddress == KoveSettings.DEFAULT_HOST } == true
+            if (gateway) addresses.firstOrNull { !it.isLoopbackAddress }?.let { return it }
+        }
         return runCatching {
             Collections.list(NetworkInterface.getNetworkInterfaces())
                 .flatMap { Collections.list(it.inetAddresses) }
@@ -167,6 +217,7 @@ class ProjectionService : Service() {
 
     internal fun disconnect() {
         if (state.value.model == InstrumentModel.KOVE) {
+            koveManualStop = true
             stopOutput()
             route = null
             mutableState.update { it.copy(connected = false, connecting = false,
@@ -205,13 +256,16 @@ class ProjectionService : Service() {
         settings.edit().putInt("fps", fps).apply()
     }
 
-    internal fun displayArea(model: InstrumentModel) =
-        OutputDisplayArea.decode(settings.getString("output_area_${model.name}", null))
-            .bounded(model.profile.width(), model.profile.height())
+    internal fun displayArea(model: InstrumentModel): OutputDisplayArea {
+        val profile = profileFor(model)
+        return OutputDisplayArea.decode(settings.getString("output_area_${model.name}", null))
+            .bounded(profile.width(), profile.height())
+    }
 
     internal fun saveDisplayArea(model: InstrumentModel, area: OutputDisplayArea) {
         if (output != null || state.value.model != model) return
-        val bounded = area.bounded(model.profile.width(), model.profile.height())
+        val profile = profileFor(model)
+        val bounded = area.bounded(profile.width(), profile.height())
         settings.edit().putString("output_area_${model.name}", bounded.encode()).apply()
     }
 
@@ -219,7 +273,13 @@ class ProjectionService : Service() {
         if (source != null) return
         if (state.value.testPattern) stopOutput()
         keepRunning()
-        val session = CarLifeSession(state.value.fps)
+        val useCarWith = runCatching {
+            packageManager.getPackageInfo("com.miui.carlink", 0)
+        }.isSuccess
+        val carLifeCanvas = profileFor(state.value.model)
+        val requestFps = if (state.value.model == InstrumentModel.KOVE) carLifeCanvas.fps() else state.value.fps
+        val session = CarLifeSession(requestFps, useCarWith,
+            carLifeCanvas.width(), carLifeCanvas.height())
         source = session
         autoOutput = withInstrument
         needsVehicleNavigation = withInstrument && state.value.model.supportsVehicleBle && vehicleBle.state.value.saved != null
@@ -227,7 +287,8 @@ class ProjectionService : Service() {
         canReconnectVehicleWifi = canReconnect
         pendingVehicleTarget = null
         session.attach(previewSurface)
-        mutableState.update { it.copy(carLifeRunning = true, source = "等待 Car+ 的本机 CarLife 连接") }
+        record("CarLife 源：" + (if (useCarWith) "Xiaomi CarWith（4.1）" else "OPPO Car+（4.0）"))
+        mutableState.update { it.copy(carLifeRunning = true, source = "等待本机 CarLife 连接") }
         receiver.execute { session.link.connect(45_000) }
         if (needsVehicleNavigation) {
             if (vehicleBle.startNavigation()) mutableState.update { it.copy(output = "正在通过蓝牙唤醒九号仪表…") }
@@ -314,10 +375,7 @@ class ProjectionService : Service() {
         lateinit var session: InstrumentOutput
         val settings = state.value
         val model = settings.model
-        val profile = if (model == InstrumentModel.NINEBOT_FIVE) {
-            StreamProfile(model.profile.width(), model.profile.height(), settings.fps,
-                model.profile.bitrate(), 0, StreamProfile.Scale.FIT)
-        } else model.profile
+        val profile = profileFor(model)
         var failed: String? = null
         session = InstrumentOutput(
             this, target, profile, if (testPattern) null else preview, displayArea(model),
@@ -361,6 +419,7 @@ class ProjectionService : Service() {
     }
 
     internal fun pauseOutput() {
+        if (state.value.model == InstrumentModel.KOVE) koveManualStop = true
         autoOutput = false
         endVehicleNavigation()
         stopOutput()
@@ -407,12 +466,18 @@ class ProjectionService : Service() {
     internal fun record(message: String) {
         if (message.isBlank()) return
         android.util.Log.i("CarWithin", message)
-        mutableState.update { it.copy(logs = (listOf(message) + it.logs).take(30)) }
+        mutableState.update { it.copy(logs = (listOf(message) + it.logs).take(200)) }
+    }
+
+    internal fun clearLogs() {
+        mutableState.update { it.copy(logs = emptyList()) }
     }
 
     private fun keepRunning() {
-        if (foreground) return
-        startService(Intent(this, ProjectionService::class.java))
+        if (!foreground) {
+            startService(Intent(this, ProjectionService::class.java))
+            foreground = true
+        }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 0, Intent(this, ProjectionService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
@@ -423,8 +488,11 @@ class ProjectionService : Service() {
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "停止", stop).build())
             .build()
-        startForeground(1, notification)
-        foreground = true
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, notification)
+        }
     }
 
     private fun releaseForegroundIfIdle() {
@@ -436,6 +504,11 @@ class ProjectionService : Service() {
     }
 
     override fun onDestroy() {
+        koveNetworkCallback?.let { callback ->
+            runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+        }
+        koveNetworkCallback = null
+        main.removeCallbacks(koveNetworkWatchdog)
         output?.stop()
         output = null
         val session = source
@@ -449,8 +522,9 @@ class ProjectionService : Service() {
         super.onDestroy()
     }
 
-    private inner class CarLifeSession(fps: Int) : CarLifeLink.Callback, H264Decoder.Listener {
-        val link = CarLifeLink(this, InstrumentOutput.WIDTH, InstrumentOutput.HEIGHT, fps)
+    private inner class CarLifeSession(fps: Int, carWith: Boolean, requestWidth: Int, requestHeight: Int) : CarLifeLink.Callback, H264Decoder.Listener {
+        private val requestedFps = fps
+        val link = CarLifeLink(this, requestWidth, requestHeight, fps, carWith)
         private val surfaceDecoder = SurfaceAvcDecoder(main)
         private var instrumentDecoder: H264Decoder? = null
         private var instrumentWaitingForKey = false
@@ -561,10 +635,11 @@ class ProjectionService : Service() {
             val actualHeight = surfaceDecoder.height.takeIf { it > 0 } ?: height
             val description = String.format(
                 java.util.Locale.ROOT,
-                "CarLife %d×%d · 接收 %.1f / 预览 %.1f FPS",
+                "CarLife %d×%d · 接收 %.1f / 预览 %.1f FPS（请求 %d）",
                 actualWidth, actualHeight,
                 (received - lastReceived) * 1000.0 / duration,
                 (rendered - lastRendered) * 1000.0 / duration,
+                requestedFps,
             )
             lastReport = now
             lastReceived = received
@@ -590,6 +665,189 @@ class ProjectionService : Service() {
             instrumentDecoder = null
             preview.clear()
         }
+    }
+
+    // ---- 凯越 800X 定制 ----
+
+    /** 凯越允许自定义编码画布（默认 592×770），其余车型沿用各自预设。 */
+    internal fun profileFor(model: InstrumentModel): StreamProfile {
+        if (model == InstrumentModel.KOVE) {
+            return StreamProfile(koveCanvasWidth(), koveCanvasHeight(), 30, 2_000_000, 0,
+                StreamProfile.Scale.FIT, StreamProfile.Codec.H264, 80, StreamProfile.Transport.KOVE_TCP)
+        }
+        if (model == InstrumentModel.NINEBOT_FIVE) {
+            return StreamProfile(model.profile.width(), model.profile.height(), state.value.fps,
+                model.profile.bitrate(), 0, StreamProfile.Scale.FIT)
+        }
+        return model.profile
+    }
+
+    internal fun koveCanvasWidth() = evenSize(settings.getInt(KoveSettings.CANVAS_WIDTH, KoveSettings.DEFAULT_WIDTH))
+    internal fun koveCanvasHeight() = evenSize(settings.getInt(KoveSettings.CANVAS_HEIGHT, KoveSettings.DEFAULT_HEIGHT))
+    internal fun koveWeatherEnabled() = settings.getBoolean(KoveSettings.WEATHER, true)
+    internal fun koveAutoStart() = settings.getBoolean(KoveSettings.AUTO_START, true)
+    internal fun koveAutoStop() = settings.getBoolean(KoveSettings.AUTO_STOP, true)
+    internal fun koveHost(): String = settings.getString(KoveSettings.HOST, KoveSettings.DEFAULT_HOST)
+        ?.trim()?.takeIf { it.isNotEmpty() } ?: KoveSettings.DEFAULT_HOST
+
+    private fun evenSize(value: Int): Int {
+        val bounded = value.coerceIn(KoveSettings.MIN_SIZE, KoveSettings.MAX_SIZE)
+        return if (bounded % 2 == 0) bounded else bounded - 1
+    }
+
+    internal fun saveKoveCanvas(width: Int, height: Int) {
+        if (output != null) return
+        val w = evenSize(width)
+        val h = evenSize(height)
+        settings.edit().putInt(KoveSettings.CANVAS_WIDTH, w).putInt(KoveSettings.CANVAS_HEIGHT, h).apply()
+        if (state.value.model == InstrumentModel.KOVE) mutableState.update { it.copy(width = w, height = h) }
+        record("凯越：编码画布 " + w + "×" + h)
+    }
+
+    internal fun saveKoveWeather(enabled: Boolean) {
+        settings.edit().putBoolean(KoveSettings.WEATHER, enabled).apply()
+    }
+
+    internal fun saveKoveAutoStart(enabled: Boolean) {
+        settings.edit().putBoolean(KoveSettings.AUTO_START, enabled).apply()
+        if (enabled) refreshKoveNetwork("已开启自动启动")
+    }
+
+    internal fun saveKoveAutoStop(enabled: Boolean) {
+        settings.edit().putBoolean(KoveSettings.AUTO_STOP, enabled).apply()
+    }
+
+    internal fun saveKoveHost(host: String) {
+        val clean = host.trim()
+        settings.edit().apply { if (clean.isEmpty()) remove(KoveSettings.HOST) else putString(KoveSettings.HOST, clean) }.apply()
+        if (state.value.model != InstrumentModel.KOVE) return
+        val running = output != null
+        if (running) stopOutput("凯越：车机地址已修改，请重新投送")
+        route = null
+        mutableState.update { it.copy(connected = false, connecting = false, connection = "凯越：车机地址 $clean") }
+        record("凯越：车机地址改为 " + clean + (if (clean == KoveSettings.DEFAULT_HOST) "（默认）" else "（调试）"))
+        connectKove()
+    }
+
+    internal fun resetKoveSettings() {
+        if (output != null) return
+        settings.edit()
+            .remove(KoveSettings.CANVAS_WIDTH).remove(KoveSettings.CANVAS_HEIGHT)
+            .remove(KoveSettings.WEATHER)
+            .remove(KoveSettings.AUTO_START).remove(KoveSettings.AUTO_STOP)
+            .remove("output_area_" + InstrumentModel.KOVE.name)
+            .apply()
+        if (state.value.model == InstrumentModel.KOVE) {
+            mutableState.update { it.copy(width = KoveSettings.DEFAULT_WIDTH, height = KoveSettings.DEFAULT_HEIGHT) }
+        }
+        record("凯越：已恢复默认（592×770 / 天气开 / 自动启停开 / 显示区域 0）")
+    }
+
+    private fun registerKoveNetwork() {
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                main.post { refreshKoveNetwork("Wi-Fi 已连接") }
+            }
+
+            override fun onLost(network: Network) {
+                main.post { refreshKoveNetwork("Wi-Fi 已断开") }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                main.post { refreshKoveNetwork("Wi-Fi 状态变化") }
+            }
+        }
+        runCatching { manager.registerNetworkCallback(request, callback) }
+            .onSuccess {
+                koveNetworkCallback = callback
+                main.post { refreshKoveNetwork("初始化") }
+            }
+    }
+
+    /** 凯越专用：车机热点 192.168.13.x 出现时自动连接，离开网段时按开关自动停止。 */
+    private fun refreshKoveNetwork(reason: String) {
+        if (state.value.model != InstrumentModel.KOVE) return
+        val local = koveLocalAddress()
+        if (local == null) {
+            koveManualStop = false
+            if (koveAutoStart() && route == null && koveRetries < 3) {
+                // DHCP/网卡就绪可能比 NetworkCallback 晚，最多补查 3 次。
+                koveRetries++
+                main.postDelayed({ refreshKoveNetwork("网卡就绪复查") }, 2500)
+            }
+            if (koveAutoStop() && (route != null || output != null || source != null)) {
+                stopOutput("凯越：Wi-Fi 已断开，自动停止")
+                stopCarLife()
+                route = null
+                mutableState.update {
+                    it.copy(connected = false, connecting = false, connection = "凯越：Wi-Fi 已断开")
+                }
+                record("凯越：" + reason + "，自动停止投屏")
+            }
+            return
+        }
+        koveRetries = 0
+        if (!koveAutoStart() || koveManualStop) return
+        if (route == null) {
+            record("凯越：" + reason + "，自动连接车机")
+            connectKove()
+        }
+        if (source == null && route != null) {
+            record("凯越：自动启动 CarLife 源")
+            launchCarWithEntry()
+            startCarLife(withInstrument = true, canReconnect = true)
+        }
+        if (route != null && source != null && output == null) startOutput(false)
+    }
+
+    /** 运行中每 5 秒复查一次：网络回调丢失时也能发现 Wi-Fi 已离开 192.168.13.x（连续 2 次）。 */
+    private fun checkKoveNetworkWhileRunning() {
+        if (state.value.model != InstrumentModel.KOVE) {
+            koveAutoStopFailures = 0
+            return
+        }
+        if (route == null && output == null && source == null) {
+            koveAutoStopFailures = 0
+            return
+        }
+        if (!koveAutoStop()) {
+            koveAutoStopFailures = 0
+            return
+        }
+        if (koveLocalAddress() != null) {
+            koveAutoStopFailures = 0
+            return
+        }
+        koveAutoStopFailures++
+        record("凯越：自动停止检查，本机已离开 192.168.13.x（" + koveAutoStopFailures + "/2）")
+        if (koveAutoStopFailures >= 2) {
+            koveAutoStopFailures = 0
+            koveManualStop = false
+            stopOutput("凯越：Wi-Fi 已断开，自动停止")
+            stopCarLife()
+            route = null
+            mutableState.update {
+                it.copy(connected = false, connecting = false, connection = "凯越：Wi-Fi 已断开")
+            }
+            record("凯越：自动停止 CarLife")
+        }
+    }
+
+    /** 自动启动时尝试拉起 CarWith 的 CarLife 入口；后台启动被系统拦截时只记录日志。 */
+    private fun launchCarWithEntry(): Boolean {
+        val pkg = "com.miui.carlink"
+        if (runCatching { packageManager.getPackageInfo(pkg, 0) }.isFailure) return false
+        val intent = Intent().setComponent(ComponentName(pkg, "$pkg.castfwk.usb.CarlifeAdbActivity"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { startActivity(intent); true }
+            .onFailure { record("凯越：自动打开 CarWith 入口失败（" + it.javaClass.simpleName + "）") }
+            .getOrDefault(false)
+    }
+
+    internal fun refreshKoveWeather() {
+        output?.startKoveWeather()
     }
 
     companion object {

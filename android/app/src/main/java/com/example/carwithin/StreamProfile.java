@@ -50,8 +50,8 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public StreamProfile {
         if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 || width!=1024 || height!=480))
             throw new IllegalArgumentException("极核 TCP 模式需要 1024×480 H.264");
-        if(transport==Transport.KOVE_TCP && (codec!=Codec.H264 || width!=592 || height!=800))
-            throw new IllegalArgumentException("凯越 TCP 模式需要 592×800 H.264");
+        if(transport==Transport.KOVE_TCP && codec!=Codec.H264)
+            throw new IllegalArgumentException("凯越 TCP 模式需要 H.264");
         if(transport==Transport.TAILING_TCP && codec!=Codec.JPEG)throw new IllegalArgumentException("台铃TCP模式仅支持JPEG");
         if(width<64||height<64||width>1920||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
             throw new IllegalArgumentException("宽高须为64–1920之间的偶数，总像素不超过1920×1080");
