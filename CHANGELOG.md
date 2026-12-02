@@ -1,0 +1,115 @@
+# 变更记录（CHANGELOG）
+
+汇总 iOS 与 Android 两条实现的功能、优化与构建变更。版本规则见 [docs/README.md](docs/README.md#维护约定)。
+
+- iOS：`1.0.7.x`，`CFBundleShortVersionString` / `CFBundleVersion` 同步递增。
+- Android：`1.0.7-koveN`，`versionCode` 同步递增。
+
+---
+
+## 2026-12-02
+
+### iOS 1.0.7.3（Build 22）
+
+- **修复车机天气图标**：天气 `code` 改为官方 App 同款 Weather.com/TWC 图标码
+  （晴 32/31、少云 34、多云 30、阴 26、雨 11/12/40、雪 14/16/42、雷雨 4）。
+  此前直接发送 Open-Meteo 的 WMO 码，车机按 TWC 表解释导致图标错位（一直显示雨天）。
+- 按官方报文补齐字段：`forecastList`（7 天）、`aqi`、`visibility`、`pressure`、
+  `wind`（中文风向 + 风级）、`uv`（弱/中等/强…）；AQI 来自 Open-Meteo 空气质量接口。
+- 请求失败时保留上一份天气，不再发送缺字段的兜底报文。
+
+### iOS 1.0.7.2（Build 21）
+
+- 「凯越 800X 硬汉」移到输出方式「凯越」分组下第一位。
+- 文档补充构建/签名/安装工具手册。
+
+### iOS 1.0.7.1（Build 20）
+
+- **合并上游 CarWithin v1.0.7**（含 1.0.6）：保留全部上游车型、BMS、九号蓝牙、
+  CarPlay 显示区域、画中画修复等改动。
+- 凯越 EY 输出（11111/11113、MIRROR_START、H.264 592×800）保持不变；
+  `.kove` 的持久化 rawValue 保持 12。
+- 上游吸收了我们此前提交的 BMS 骑行记录（`ANTBMSRideRecords` / `ANTBMSSessionStatistics`），
+  本分支改用上游实现。
+- 合并上游 `CarPlay 显示区域` 与凯越安全区逻辑；Android 树保持 fork 版本。
+
+### Android 1.0.7-kove9（versionCode 12）
+
+- EY 输出对齐真机：`MIRROR_START` → 裸 13 字节 `OK` → 视频；解析 `0x0F` 心跳；
+  收到 OK 前不推流；每 30 帧补 `0x06 WIDTH_HEIGHT`（高在前）；断线重连并补发 `activate`。
+- 默认编码画布 592×770、30fps、H.264；画布 320–1200 可调，支持显示区域预设与自定义四边留白。
+- 天气/海拔：Open-Meteo，TWC 图标码 + 7 天预报，每 10 秒下发（55 秒刷新）；定位权限引导与失败重试。
+- 自动启停：`NetworkCallback` + 本机/网关 `192.168.13.x` 检测，运行中每 5 秒复查，连续 2 次失败停止。
+- CarLife 来源：小米 CarWith 4.1（七通道 + 加密 + 竖屏画布）与 OPPO Car+ 4.0 方言。
+- 调试包支持自定义车机地址，配合 `adb reverse` 连接电脑假车机；release 包隐藏该入口。
+- 日志 200 条 + 系统分享导出；MediaProjection 屏幕镜像自 kove6 起移除，仅保留 CarLife 来源。
+- 构建：AGP 9.2.1 / compileSdk 37 / targetSdk 36 / JDK 21；
+  CI `android.yml` 产物发布到 `android-artifacts` 分支。
+
+#### 同日迭代
+
+| 版本 | 内容 |
+|---|---|
+| `1.0.7-kove` | 基于上游 `android-v1.0.7` 增加凯越 EY 输出（11111/11113） |
+| `1.0.7-kove2` | 天气/海拔、界面提示、画布设置 |
+| `1.0.7-kove3` | 新增 MediaProjection 屏幕镜像 → EY |
+| `1.0.7-kove4` | 画面来源选择；CarLife 模式拉起 CarWith 并按 4.1 握手 |
+| `1.0.7-kove5` | CarWith 4.1 出画；592×800 竖屏；release 签名包 |
+| `1.0.7-kove6` | 移除 MediaProjection，仅保留 CarLife 来源 |
+| `1.0.7-kove7` | 取消「开始投屏」，启动 CarLife 自动投送；默认画布 592×770 |
+| `1.0.7-kove8` | 定位权限/天气重试/GPS 海拔；自动启停；CarWith 30fps |
+| `1.0.7-kove9` | 当前版本：TWC 天气码 + 7 天预报、5 秒停止巡检、日志导出 |
+
+---
+
+## 2026-11-30
+
+### iOS 1.0.5.18（Build 18）
+
+- Wi-Fi 重连后允许立即重试自动启动，不再等待冷却时间。
+
+### iOS 1.0.5.17（Build 17）
+
+- 新增「连接车机 Wi-Fi 自动启动 / 断开后自动停止」：通过 `192.168.13.x` 网段 + TCP 11113 探测，
+  不依赖 SSID；手动停止后抑制自动重启。
+
+---
+
+## 2026-11-29
+
+### iOS 1.0.5.16（Build 16）
+
+- 修复自定义安全区预设切换后高度不生效。
+
+### iOS 1.0.5.15（Build 15）
+
+- 输出设置新增：编码画布宽/高、安全区预设（完整 800 / 770 / 自定义）、天气开关、
+  连接日志（查看/导出）、显示测试图、恢复默认。
+
+---
+
+## 2026-11-28
+
+### iOS 1.0.5.14（Build 14）
+
+- 天气/海拔改为每 10 秒下发（Open-Meteo 约 60 秒拉取并缓存）。
+- 11113 控制通道断开后，下次天气更新自动重连并补发 `activate`。
+
+### 文档与工具
+
+- 新增 `docs/kove/` 协议与逆向资料、假车机 `Tools/kove/mac_headunit/`、
+  轨迹导出 `Tools/kove/fetch_kove_track.py`。
+
+---
+
+## 2026-11-27
+
+### iOS 1.0.5.13（Build 13）及更早
+
+- 新增凯越 EY 输出 `KoveOutput`（H.264 592×800@30、`MIRROR_START`、11111/11113）。
+- CarPlay 安全区调至 592×770（底部 30），输出菜单改名「凯越 800X 硬汉」。
+- 天气/海拔先按每分钟刷新；修复 `Data.removeFirst` 导致的崩溃。
+- GitHub Actions 构建未签名 IPA 并发布到 `artifacts` 分支。
+
+---
+

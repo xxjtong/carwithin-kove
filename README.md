@@ -24,9 +24,10 @@ CarWithin 在同一台 iPhone 上启动、显示和触控本机 CarPlay。你可
 
 ### Android
 
-[下载 Android 1.0.0 APK](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.0) · [安装与仪表兼容说明](android/README.md)
+本分支 Android 版为 **1.0.7-kove9**（versionCode 12）：保留上游 CarLife 接收，新增凯越 EY 直连投屏。
+构建、签名、安装与验证见 [docs/kove/android-port.md](docs/kove/android-port.md)，上游通用说明见 [android/README.md](android/README.md)。
 
-安卓版通过手机的 CarLife 车联组件投屏，支持范围见安卓说明。首发版已在 OPPO Car+ 和九号 KZ110 五寸仪表上验证。
+安卓版通过手机的 CarLife 车联组件投屏；800X 输出需要手机安装兼容的车联组件（小米 CarWith / OPPO Car+）。
 
 ## 1.0.7.3 本分支更新
 
@@ -193,13 +194,14 @@ iPhone 加入仪表 Wi-Fi，在「当前输出」选择对应春风尺寸，开�
 
 ## 文档与工具
 
-- [docs/KOVE-800X.md](docs/KOVE-800X.md) — 凯越 800X 使用、菜单、协议与真机验证记录。
-- [docs/TOOLING.md](docs/TOOLING.md) — 构建、CI、配件认证注入、侧载签名/安装、上游合并的完整命令与排错。
-- [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md) — 相对上游的 iOS/Android 定制清单与版本历史。
-- [docs/kove/protocol.md](docs/kove/protocol.md) — EY 11111/11113 帧格式与时序。
-- [docs/kove/android-port.md](docs/kove/android-port.md) — Android 凯越输出移植说明。
+- [docs/README.md](docs/README.md) — **文档总索引**（按使用/实现/协议/历史分类）。
+- [CHANGELOG.md](CHANGELOG.md) — iOS / Android 统一版本与优化记录。
+- [docs/KOVE-800X.md](docs/KOVE-800X.md) — iOS / Android 使用、菜单、构建与限制。
+- [docs/TOOLING.md](docs/TOOLING.md) — 构建、CI、配件认证注入、签名/安装、Android Gradle、上游合并。
+- [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md) — 相对上游的定制清单、设置键与实现边界。
+- [docs/kove/protocol.md](docs/kove/protocol.md) — EY 11111/11113 帧格式、天气字段与时序。
+- [docs/kove/android-port.md](docs/kove/android-port.md) — Android 移植、构建与验证记录。
 - [docs/ant-bms-display.md](docs/ant-bms-display.md)、[docs/ant-bms-records.md](docs/ant-bms-records.md) — BMS 卡片与骑行记录。
-- 上游车型调研与适配历史见 `docs/车型适配整合.md`、`docs/摩托车协议适配调研-20261126.md`。
 
 ## 反馈、赞赏与贡献者
 

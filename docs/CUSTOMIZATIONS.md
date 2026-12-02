@@ -47,12 +47,12 @@
 | Android 凯越输出 | 已完成 | 输出设置 → 凯越 800X 硬汉 |
 | 油耗/续航计算 | 文档 | `docs/kove/reference/10-track-data-analysis.md` |
 
-### 2.1 Android 对应实现（1.0.7-kove2）
+### 2.1 Android 对应实现（1.0.7-kove9）
 
 | iOS 定制 | Android 实现 | 状态 |
 |---|---|---|
 | 凯越 EY 输出 | `KoveConnection.java`，11111/11113、MIRROR_START/OK/心跳、30 帧补 0x06 | 已完成 |
-| 592×800 画布 | 编码画布设置（默认 592×800，可改 320–1200） | 已完成 |
+| 592×770 画布 | 编码画布设置（默认 592×770，可改 320–1200） | 已完成 |
 | 592×770 安全区 | 显示区域预设「安全区 592×770」（底部 30px） | 已完成 |
 | 天气/海拔 10 秒 | `KoveWeather.java`，字段对齐 iOS，55 秒刷新，开关可关 | 已完成 |
 | 11113 断线重连 | 下次天气更新自动重连并补发 activate | 已完成 |
@@ -62,10 +62,27 @@
 | 静态测试图 | 沿用 Android 动态测试图（按当前画布编码） | 等价实现 |
 | 自定义安全区 | 显示区域四边可调 + 凯越预设 | 已完成 |
 | 恢复默认 | 恢复凯越默认设置（画布/天气/自动/显示区域） | 已完成 |
+| CarWith 4.1 竖屏 | 592×800 车机 UI 出画（需 CarLife+ 组件） | 已完成 |
 
 Android 侧不适用 CarPlay 虚拟显示、CarPlay 夜间模式与静态 592×800 H.264 测试图，
 用「编码画布 + 显示区域 + 动态测试图」等价替代。调试包额外提供「车机地址（调试）」，
 可用 `127.0.0.1` + `adb reverse` 连接电脑假车机。
+
+### 2.2 优化记录
+
+| 端 | 优化 | 版本 |
+|---|---|---|
+| iOS | 合并上游 1.0.7（1.0.6+1.0.7），保留 EY 输出；骑行记录改用上游实现 | 1.0.7.1 |
+| iOS | 「凯越 800X 硬汉」移到「凯越」分组第一位，减少选错 | 1.0.7.2 |
+| iOS | 天气图标改用官方 TWC 码并补齐 forecastList/aqi/visibility/pressure | 1.0.7.3 |
+| iOS | 自动启停：192.168.13.x + 11113 探测；断线立即重试 | 1.0.5.17 / .18 |
+| iOS | 天气 10 秒下发；11113 断线自动重连 | 1.0.5.14 |
+| Android | EY 握手对齐真机：先 MIRROR_START 等 OK、心跳、30 帧补 WIDTH_HEIGHT | kove |
+| Android | 天气 TWC 码 + 7 天预报、定位权限重试、失败回退 | kove2~kove9 |
+| Android | 自动启停：网关检测 + 运行中 5 秒复查、连续 2 次失败停止 | kove4/kove9 |
+| Android | CarWith 4.1 七通道 + 加密 + 竖屏画布；移除 MediaProjection | kove6/kove8 |
+| Android | release 签名包、日志导出、debug 车机地址 | kove5/kove9 |
+| 构建 | iOS 用 macos-15 runner；Android 用 SDK 37 + build-tools 36.0.0 | CI |
 
 ---
 
@@ -98,7 +115,8 @@ Android 侧不适用 CarPlay 虚拟显示、CarPlay 夜间模式与静态 592×8
 - `CLLocationManager` 获取海拔；
 - Open-Meteo 获取温度/湿度/天气/风/紫外线/日出日落；
 - 每 10 秒发送一次天气/海拔（有缓存，API 约 60 秒拉一次）；
-- 组装 `pubDate`、`code`、`wind` 等字段，贴近官方 App；
+- 组装官方同款字段：`pubDate`、`code`（**TWC 图标码**，晴 32/31、多云 30/29、阴 26）、
+  `weather`、`wind`（中文风向+风级）、`uv`、`visibility`、`pressure`、`aqi`、7 天 `forecastList`；
 - 天气/海拔开关关闭时不启动 Provider。
 
 新增 `NativeReceiver` 入口：
@@ -193,7 +211,7 @@ var koveWeatherEnabled = true
 
 | Key | 默认 | 说明 |
 |---|---|---|
-| `kove_canvas_w` / `kove_canvas_h` | 592 / 800 | 编码画布 |
+| `kove_canvas_w` / `kove_canvas_h` | 592 / 770 | 编码画布 |
 | `kove_weather` | true | 天气/海拔 10 秒下发 |
 | `kove_auto_start` | false | 连车机 Wi-Fi 自动连接并投送 |
 | `kove_auto_stop` | false | Wi-Fi 断开自动停止 |
@@ -208,7 +226,11 @@ var koveWeatherEnabled = true
 
 | 路径 | 内容 |
 |---|---|
-| `docs/KOVE-800X.md` | 定制版总文档、版本历史、构建/签名、限制 |
+| `docs/README.md` | 文档索引与维护约定 |
+| `CHANGELOG.md` | iOS / Android 统一变更记录 |
+| `docs/KOVE-800X.md` | 使用手册：iOS / Android、构建/签名、限制 |
+| `docs/TOOLING.md` | 构建、CI、签名、安装、上游合并完整命令 |
+| `docs/kove/android-port.md` | Android 移植说明与验证记录 |
 | `docs/kove/protocol.md` | EY 协议详细参考 |
 | `docs/kove/protocol.docx` | Word 版协议 |
 | `docs/kove/reference/01–10` | 逆向摘要、方案 A、固件、OS、二维码、抓包、发送端、轨迹/油耗 |
@@ -257,7 +279,14 @@ var koveWeatherEnabled = true
 | 1.0.5.17 | Wi-Fi 自动启动/停止 |
 | 1.0.5.18 | Wi-Fi 重连立即重试 |
 | Android 1.0.7-kove | 基于上游 android-v1.0.7 的 EY 输出 |
-| Android 1.0.7-kove2 | 握手/心跳/WIDTH_HEIGHT 对齐 iOS，画布/安全区/天气/自动启停/日志导出 |
+| Android 1.0.7-kove2 | 天气/海拔、界面提示、画布设置 |
+| Android 1.0.7-kove3 | 新增 MediaProjection 屏幕镜像 → EY（不依赖 CarLife/CarWith） |
+| Android 1.0.7-kove4 | 新增画面来源选择；CarLife 模式拉起 CarWith 入口并按 4.1 方言握手 |
+| Android 1.0.7-kove5 | CarWith 4.1 出画；按 800X 请求 592×800 竖屏；提供 release 签名包 |
+| Android 1.0.7-kove6 | 移除 MediaProjection 屏幕镜像及入口，仅保留 CarLife（CarWith/Car+）来源 |
+| Android 1.0.7-kove7 | 取消输出设置「开始投屏」，首页启动 CarLife 自动投屏；默认画布 592×770 |
+| Android 1.0.7-kove8 | 定位权限申请/天气重试/GPS 海拔；自动启停全流程；CarWith 30fps 请求 |
+| Android 1.0.7-kove9 | 天气图标改 TWC 码 + 7 天预报；5 秒断网巡检连续 2 次自动停止 CarLife |
 
 ---
 

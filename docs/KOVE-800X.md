@@ -5,7 +5,8 @@
 > 上游 CarWithin 的通用功能、其他车型支持、BMS 等请参考上游 README。
 > 本分支只维护“凯越 800X + EY H.264”这一条路径，**已合并上游 1.0.7**；
 > 上游的「凯越 800X（ThinkerRide）」是另一套协议，与本分支的「凯越 800X 硬汉」并存；
-> 菜单顺序为「凯越」分组下第一位。构建/签名/安装的完整命令见 [TOOLING.md](TOOLING.md)。
+> 菜单顺序为「凯越」分组下第一位。构建/签名/安装的完整命令见 [TOOLING.md](TOOLING.md)，
+> 文档索引见 [docs/README.md](README.md)，版本与优化记录见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ---
 
@@ -13,11 +14,13 @@
 
 | 项目 | 值 |
 |---|---|
-| 显示版本 | **1.0.7.3** |
-| Build | 22 |
+| iOS 显示版本 | **1.0.7.3** |
+| iOS Build | 22 |
+| Android 版本 | **1.0.7-kove9**（versionCode 12） |
 | 基线 | CarWithin 1.0.7（已合并上游 `v1.0.7`） |
 | 输出菜单名 | **凯越 800X 硬汉** |
-| 编码 | H.264 Main，**592×800 @30fps**，约 2000kbps |
+| iOS 编码 | H.264 Main，**592×800 @30fps**，约 2000kbps |
+| Android 编码 | H.264，默认 **592×770**，可调 320–1200 |
 | 车机协议 | EY：TCP **11111**（视频）+ **11113**（控制） |
 | CarPlay 安全区 | **592×770**（顶部 0，底部 30） |
 | 天气/海拔 | **每 10 秒**刷新 |
@@ -65,7 +68,8 @@
 
 ## 3. 构建、签名与安装
 
-完整命令、排错和 headless 签名流程见 [TOOLING.md](TOOLING.md)。最简路径：
+完整命令、排错和 headless 签名流程见 [TOOLING.md](TOOLING.md)（iOS §4–§6，Android §7）。
+最简路径（iOS）：
 
 ```bash
 REPO=xxjtong/carwithin-kove
@@ -101,6 +105,8 @@ ideviceinstaller list --user -b <bundle-id>
 
 ## 4. 使用
 
+### 4.1 iOS（CarPlay → 仪表）
+
 1. iPhone Wi-Fi 连接车机热点（`DIRECT-KOVE-*`）；
 2. 打开 CarWithin → 当前输出 → **凯越** → 选第一项 **「凯越 800X 硬汉」**；
 3. 点「启动本机 CarPlay」；
@@ -111,6 +117,20 @@ ideviceinstaller list --user -b <bundle-id>
 5. 在仪表按 **ESC** 切到导航/镜像页，CarPlay 画面出现；
 6. 天气/海拔在仪表主界面显示（按 ESC 切回）。
 
+### 4.2 Android（CarLife → 仪表）
+
+1. 安装 APK（debug 或 release，release 需与 debug 不同签名，升级前先卸载）；
+2. 手机 Wi-Fi 连接车机热点（本机 IP 应为 `192.168.13.x`）；
+3. CarWithin → 输出设置 → 当前输出 → **「凯越 800X 硬汉」**；
+4. 点「重新检测凯越车机 Wi-Fi」，确认显示 `已连接 凯越 800X（192.168.13.1）`；
+5. 仪表进入投屏/导航页（必要时按 ESC）；
+6. 首页点「启动本机 CarLife」→「投送 CarLife」；
+7. 黑屏时查看「诊断与实验 → 连接日志」中的 `车机 OK`、`11111/11113 已连接`、`心跳`。
+
+Android 的编码画布默认 592×770（可在输出设置改为 592×800 并用显示区域留出底部）；
+画面来源为系统 CarLife（小米 CarWith 4.1 / OPPO Car+ 4.0），详见
+[docs/kove/android-port.md](kove/android-port.md)。
+
 ### 已知限制
 
 - 车机热点**只允许 1 个 Wi-Fi 客户端**；Mac/iPhone 不能同时连；
@@ -119,7 +139,9 @@ ideviceinstaller list --user -b <bundle-id>
 - CarPlay 的 Dock 仍占底部，当前安全区 770 保证 Dock 可见；
 - 车机物理按键走**经典蓝牙 HFP**（接听/挂断），App 拿不到原始按键，无法映射到 CarPlay；
 - CarPlay 本地显示使用 iOS 私有接口，**无法上架 App Store**；
-- 本项目基于 AGPL-3.0 的 CarWithin，分发需遵守 AGPL。
+- 本项目基于 AGPL-3.0 的 CarWithin，分发需遵守 AGPL；
+- Android 侧尚未接 800X 实车验证（协议/编码已在真机 + 假车机验证），且手机需有兼容的
+  CarLife 车联组件（CarWith/Car+）才能产生画面源。
 
 ---
 
@@ -131,8 +153,10 @@ ideviceinstaller list --user -b <bundle-id>
 
 - [docs/kove/protocol.md](kove/protocol.md)
 
-工具：
+工具与平台文档：
 
+- [docs/kove/android-port.md](kove/android-port.md) — Android 移植、构建与验证
+- [docs/TOOLING.md](TOOLING.md) — iOS/Android 构建、签名、安装
 - [tools/kove/kove_sender.py](../Tools/kove/kove_sender.py) — EY 发送端原型（Mac/Linux）
 - [tools/kove/probe_gauge.py](../Tools/kove/probe_gauge.py) — 被动读取 11111/11113
 - [tools/kove/ble_scan.swift](../Tools/kove/ble_scan.swift) — macOS BLE 扫描
@@ -144,6 +168,7 @@ ideviceinstaller list --user -b <bundle-id>
 
 | 版本 | 变更 |
 |---|---|
+| Android 1.0.7-kove9 | 当前 Android 版本；TWC 天气码、5 秒停止巡检、release APK |
 | 1.0.7.3 | 天气图标改用官方 TWC 图标码，补齐预报/AQI/能见度等字段 |
 | 1.0.7.2 | 「凯越 800X 硬汉」移到「凯越」分组首位 |
 | 1.0.7.1 | 合并上游 1.0.7；保留 EY 输出，BMS 骑行记录改用上游实现 |

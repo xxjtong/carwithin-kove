@@ -5,6 +5,8 @@
 > **Kove 800X fork.** This branch merges upstream `v1.0.7` and adds the KOVE 800X EY output
 > (H.264 592×800, TCP 11111/11113). Build, sign and install instructions: [docs/TOOLING.md](docs/TOOLING.md).
 > Kove guide (Chinese): [docs/KOVE-800X.md](docs/KOVE-800X.md).
+> Android fork (`1.0.7-kove9`, CarLife → EY): [docs/kove/android-port.md](docs/kove/android-port.md).
+> Docs index: [docs/README.md](docs/README.md) · Changelog: [CHANGELOG.md](CHANGELOG.md).
 
 [![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/latest)
 

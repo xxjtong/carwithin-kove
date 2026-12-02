@@ -286,7 +286,83 @@ Sideloadly 安装成功后会保留一个 headless 守护进程（命令形如
 
 ---
 
-## 7. 发布检查清单
+## 7. Android 构建、签名与安装
+
+Android 侧独立于 iOS：Gradle 本地构建，APK 直接安装，无需签名服务。
+
+### 7.1 环境
+
+```bash
+# JDK 21（CI 使用 temurin 21）
+java -version
+
+# Android SDK：platform 37.0 + build-tools 36.0.0（也可用 37.0.0）
+export ANDROID_HOME="$HOME/android-sdk"
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+sdkmanager --list_installed | grep -E "platforms;android-3[67]|build-tools;3[67]"
+```
+
+> AGP 9.2.1 默认要求 build-tools **36.0.0**；只装 37.0.0 会报
+> `Failed to find Build Tools revision 36.0.0`。
+
+### 7.2 构建
+
+```bash
+cd android
+./gradlew --no-daemon assembleDebug
+# 产物：app/build/outputs/apk/debug/app-debug.apk
+
+./gradlew --no-daemon assembleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk（本地 keystore 签名）
+```
+
+版本核对：
+
+```bash
+grep -n "versionCode\|versionName" android/app/build.gradle.kts
+"$ANDROID_HOME"/build-tools/36.0.0/aapt2 dump badging app-release.apk | head -3
+```
+
+### 7.3 安装与联调
+
+```bash
+adb devices
+adb install -r app-debug.apk
+# debug 与 release 签名不同：从 debug 换 release 先 adb uninstall com.xmz28.carwithin
+
+# 假车机（Mac）：监听 21111/21113
+python3 Tools/kove/mac_headunit/fake_headunit.py --video-port 21111 --control-port 21113 --h264-out /tmp/kove.h264
+adb reverse tcp:11111 tcp:21111
+adb reverse tcp:11113 tcp:21113
+# debug App：输出设置 → 车机地址（调试）→ 127.0.0.1
+```
+
+### 7.4 CI 与产物
+
+```bash
+REPO=xxjtong/carwithin-kove
+gh run list --workflow=android.yml -R "$REPO" --limit 3
+gh workflow run android.yml -R "$REPO" --ref main
+gh run download <run-id> -R "$REPO" -n CarWithin-Kove-Android-debug -D /tmp/apk
+```
+
+- `android.yml`：Ubuntu + JDK 21 + SDK 37 + build-tools 36.0.0，执行 `assembleDebug`；
+- APK 上传 artifact，并强推到 `android-artifacts` 分支；
+- release 包由本地 Gradle 构建（keystore 在 `工具/CarWithin/android/keys/`，不入库）。
+
+### 7.5 常见问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `Failed to find Build Tools revision 36.0.0` | 只装了 37.0.0 | `sdkmanager "build-tools;36.0.0"` |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | debug/release 签名不同 | `adb uninstall` 后重装 |
+| 假车机收不到画面 | 端口未反向映射 / 地址未改 | 检查 `adb reverse --list` 与 debug 车机地址 |
+| CarWith 无画面 | 缺 CarLife+ 组件 | 安装 `com.baidu.carlife.xiaomi` |
+| Gradle 下载慢 | 网络 | 配置镜像或重试；CI 不受影响 |
+
+---
+
+## 8. 发布检查清单
 
 - [ ] `App/Info.plist` 版本/Build 已递增
 - [ ] `plutil -lint`、`swiftc -parse` 通过
@@ -299,7 +375,7 @@ Sideloadly 安装成功后会保留一个 headless 守护进程（命令形如
 
 ---
 
-## 8. 命令速查
+## 9. 命令速查
 
 ```bash
 REPO=xxjtong/carwithin-kove
@@ -324,4 +400,10 @@ ideviceinstaller list --user -b <bundle-id>
 # 签名入队
 /Applications/Sideloadly.app/Contents/MacOS/Sideloadly --silent --enqueue <id>
 log stream --predicate 'process == "Sideloadly"'   # 可选：系统日志
+
+# Android
+cd android && ./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+python3 Tools/kove/mac_headunit/fake_headunit.py --video-port 21111 --control-port 21113
+adb reverse tcp:11111 tcp:21111 && adb reverse tcp:11113 tcp:21113
 ```

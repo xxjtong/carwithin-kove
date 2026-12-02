@@ -22,3 +22,14 @@ Payload/
 
 # macOS
 .DS_Store
+
+# Android
+android/.gradle/
+android/local.properties
+*.apk
+*.aab
+*.idsig
+
+# Python
+__pycache__/
+*.pyc
