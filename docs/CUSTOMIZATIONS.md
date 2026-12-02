@@ -1,0 +1,234 @@
+# CarWithin 凯越 800X 定制说明（相对上游）
+
+> 上游：<https://github.com/xmz28/CarWithin>  
+> 本仓库：<https://github.com/xxjtong/carwithin-kove>（私有）  
+> 基线：本仓库首个提交 `ea7103d`（上游 iOS 版快照）  
+> 当前：iOS `1.0.5.18`；Android 移植见 `docs/kove/android-port.md`
+
+本文档把本仓库相对上游 iOS 版的**全部定制**整理成可审计清单。协议细节见
+[`docs/kove/protocol.md`](kove/protocol.md)，使用说明见
+[`docs/KOVE-800X.md`](KOVE-800X.md)。
+
+---
+
+## 1. 定制目标
+
+让 CarWithin 在不使用凯越官方 App 的情况下，把 iPhone 的 CarPlay 直接投到
+凯越 800X“硬汉”仪表：
+
+- 车机 AP：`192.168.13.1`，2.4GHz，单客户端；
+- 视频：TCP `11111`，EY 帧头 + H.264；
+- 控制：TCP `11113`，EY 帧头 + JSON；
+- 画面：592×800 @30fps H.264，CarPlay 可视区 592×770；
+- 天气/海拔：每 10 秒通过 11113 发送；
+- 本机 CarPlay 由 CarWithin 的虚拟显示接收，再转发到车机。
+
+---
+
+## 2. 功能总览
+
+| 功能 | 状态 | 入口 |
+|---|---|---|
+| 凯越 800X 输出 | 已完成 | 输出方式 → 凯越 800X 硬汉 |
+| EY 11111/11113 协议 | 已完成 | `KoveOutput` |
+| 592×800 画布 / 592×770 安全区 | 已完成 | 输出设置 |
+| 自定义安全区预设 | 已完成 | 完整 800 / 770 / 自定义 |
+| 天气/海拔 10 秒刷新 | 已完成 | 输出设置开关 |
+| 11113 断线重连 | 已完成 | 自动 |
+| 静态测试图 | 已完成 | 显示测试图 |
+| 日志查看/导出 | 已完成 | 输出设置 → 工具 |
+| Wi-Fi 自动启动/停止 | 已完成 | 输出设置 → 自动化 |
+| GitHub Actions 未签名 IPA | 已完成 | `.github/workflows/build.yml` |
+| 轨迹点导出 | 工具 | `Tools/kove/fetch_kove_track.py` |
+| 油耗/续航计算 | 文档 | `docs/kove/reference/10-track-data-analysis.md` |
+
+---
+
+## 3. iOS 代码改动
+
+### 3.1 `App/NativeReceiver.swift`（主要新增）
+
+新增 `KoveOutput`：
+
+- `NWConnection` 连接 `192.168.13.1:11113`（控制）和 `11111`（视频）；
+- 11111 帧：`AA BB CC` + func + seq u16 LE + checksum u16 LE + len u32 LE + payload；
+  - func `0x00` VIDEO：4 字节小端时间戳 + Annex-B H.264；
+  - func `0x04` MIRROR_START；
+  - func `0x05` MIRROR_STOP；
+  - func `0x06` WIDTH_HEIGHT；
+  - func `0x0F` ACK/心跳；
+- 发送顺序：MIRROR_START → 读取 13 字节 OK → 发送 592×800 参数 → H.264；
+- 解析 OK：`OK 50 02 20 03 50 02 20 03 1e d0 07`（592×800、30fps、2000kbps）；
+- 视频断线/关键帧请求：`requestKeyframe`；
+- 控制通道：
+  - `activate`、`weather`、`funSwitch`；
+  - 控制断开后下次天气更新自动重连；
+  - 控制超时/错误日志；
+- 画布尺寸不再硬编码，`start(width:height:)` 接收设置值；
+- 静态测试图：内置 592×800 H.264，10 秒循环，期间丢弃 CarPlay 帧，结束后请求关键帧；
+- 所有 `Data.removeFirst` 改为 `Data(buffer.dropFirst())`，避免 `startIndex` 导致崩溃。
+
+新增 `KoveWeatherProvider`：
+
+- `CLLocationManager` 获取海拔；
+- Open-Meteo 获取温度/湿度/天气/风/紫外线/日出日落；
+- 每 10 秒发送一次天气/海拔（有缓存，API 约 60 秒拉一次）；
+- 组装 `pubDate`、`code`、`wind` 等字段，贴近官方 App；
+- 天气/海拔开关关闭时不启动 Provider。
+
+新增 `NativeReceiver` 入口：
+
+- `kove` / `koveWeather` 实例；
+- 启动时根据 `configuration.koveEnabled` / `koveWeatherEnabled` 启停；
+- `showKoveTestPattern()` 供设置页调用。
+
+### 3.2 `App/ReceiverViewController.swift`
+
+- `HeadUnitOutput` 增加 `.kove`，菜单标题“凯越 800X 硬汉”；
+- 输出设置页 `.kove` 分支从空数组改为 `koveOutputSections()`；
+- 新增设置项：
+  - 编码画布宽/高（默认 592×800，非 592×800 警告）；
+  - CarPlay 安全区预设（完整 800 / 770 / 自定义）；
+  - 安全区高（默认 770，顶部固定 0，底部 = 画布高 − 安全区高）；
+  - 天气/海拔 10 秒刷新开关；
+  - 连接车机 Wi-Fi 自动启动；
+  - 断开后自动停止；
+  - 查看日志 / 导出日志；
+  - 显示测试图（固定 592×770，10 秒）；
+  - 恢复默认（592×800 / 770 / 天气开 / 自动化关）。
+- `planDisplay` 的 `.kove` 使用 `koveCanvasSize()`；
+- `configureDisplay` 写入 `koveCanvasWidth/Height/SafeHeight/WeatherEnabled`；
+- 自动化：
+  - `NWPathMonitor` 监听 Wi-Fi；
+  - 本机 IP `192.168.13.x` + TCP `11113` 探测；
+  - App 前台/回到前台自动启动（延迟 2 秒等 DHCP）；
+  - Wi-Fi 断开 / IP 离开网段（连续 2 次）自动停止；
+  - 手动停止后抑制自动重启，Wi-Fi 重连后恢复；
+  - 日志记录自动启动/停止原因。
+- 日志：复用现有 `logPage()`，新增 `exportLog()` 分享。
+
+### 3.3 `App/ReceiverConfiguration.swift`
+
+新增：
+
+```swift
+var koveEnabled = false
+var koveCanvasWidth = 592
+var koveCanvasHeight = 800
+var koveSafeHeight = 770
+var koveWeatherEnabled = true
+```
+
+### 3.4 `App/CarPlayInfo.swift`
+
+- `.kove` 安全区不再硬编码 `top=0,bottom=30`；
+- 改为 `originY=0`、`height=config.koveSafeHeight`、`width=config.width`；
+- 默认 592×800 画布 / 592×770 可视区。
+
+### 3.5 `App/Info.plist`
+
+- `CFBundleShortVersionString`：`1.0.5.18`
+- `CFBundleVersion`：`18`
+- 定位权限说明加入“读取 Wi-Fi 名称、海拔和本地天气”。
+
+### 3.6 `.github/workflows/build.yml`
+
+- macOS 15 + Xcode；
+- `xcodebuild` 未签名 Release IPA；
+- 打包 `Payload/TDSCarKit.app`；
+- 上传 artifact，并强制推送到 `artifacts` 分支；
+- `permissions: contents: write`；
+- 这样可绕过 Azure artifact 下载重置。
+
+### 3.7 `.gitignore`
+
+排除：
+
+- `build/`、`Payload/`、`*.ipa`；
+- 身份文件 `certificate.p7b`、`leaf.cer`、`private.x963`；
+- pcap/H.264 证据；
+- `.DS_Store`。
+
+---
+
+## 4. 设置与持久化
+
+| UserDefaults key | 默认 | 说明 |
+|---|---|---|
+| `headUnitOutputV2` | 浏览器 | 输出方式，Kove 为对应枚举值 |
+| `koveCanvasWidth` | 592 | 编码画布宽 |
+| `koveCanvasHeight` | 800 | 编码画布高 |
+| `koveSafeHeight` | 770 | CarPlay 安全区高 |
+| `koveWeatherEnabled` | true | 10 秒天气/海拔 |
+| `koveAutoStart` | false | 连车机 Wi-Fi 自动启动 |
+| `koveAutoStop` | false | 断开自动停止 |
+| `carPlayAppearance` | 0 | 跟随系统/白天/夜间 |
+
+修改画布/安全区/天气/自动化后，重启 CarPlay 生效；自动启停为运行时逻辑。
+
+---
+
+## 5. 工具与文档
+
+| 路径 | 内容 |
+|---|---|
+| `docs/KOVE-800X.md` | 定制版总文档、版本历史、构建/签名、限制 |
+| `docs/kove/protocol.md` | EY 协议详细参考 |
+| `docs/kove/protocol.docx` | Word 版协议 |
+| `docs/kove/reference/01–10` | 逆向摘要、方案 A、固件、OS、二维码、抓包、发送端、轨迹/油耗 |
+| `docs/kove/reference/index.md` | 资料索引 |
+| `Tools/kove/kove_sender.py` | EY H.264 发送端原型 |
+| `Tools/kove/probe_gauge.py` | 11111/11113 被动读取 |
+| `Tools/kove/ble_scan.swift` | macOS BLE 扫描 |
+| `Tools/kove/make_qr.swift` | 测试二维码生成 |
+| `Tools/kove/fetch_kove_track.py` | 轨迹点导出（账号 API） |
+| `Tools/kove/mac_headunit/` | 假车机 TCP/BLE 源码 |
+
+---
+
+## 6. 与上游的差异/边界
+
+- 本仓库**没有合并**上游 1.0.6/1.0.7 的其他车型、BMS、CFMOTO、ThinkerRide BLE 等改动；
+- 凯越路径是独立 EY H.264 30fps，不是上游的 JPEG 10fps/ThinkerRide BLE；
+- 上游 Android 版是 **CarLife 接收**，不是 CarPlay；Android 移植见
+  [`docs/kove/android-port.md`](kove/android-port.md)；
+- 定制 IPA 依赖私有 CarPlay/MFi 能力，不能上 App Store；
+- 签名后的 IPA 绑定签名者 Apple ID/UDID，分享请用未签名 IPA。
+
+---
+
+## 7. 安全与隐私
+
+- 仓库不含 Wi-Fi 密码、仪表 MAC、activeKey、pcap/H.264、签名身份；
+- 文档中的二维码/凭证字段已脱敏；
+- 轨迹/油耗接口使用账号登录，密码/Token 不应写入仓库；
+- 生产 API 为 HTTP 明文，注意网络环境。
+
+---
+
+## 8. 版本历史
+
+| 版本 | 内容 |
+|---|---|
+| 1.0.5.13 | 凯越输出、592×770 安全区、天气/海拔 |
+| 1.0.5.14 | 天气 10 秒、11113 断线重连 |
+| 1.0.5.15 | 画布/安全区设置、天气开关、日志、测试图 |
+| 1.0.5.16 | 自定义安全区预设修复 |
+| 1.0.5.17 | Wi-Fi 自动启动/停止 |
+| 1.0.5.18 | Wi-Fi 重连立即重试 |
+| Android 1.0.0-kove | 见 Android 移植文档 |
+
+---
+
+## 9. 代码审计入口
+
+```bash
+# 全部定制 diff（相对基线）
+git diff ea7103d..HEAD --stat
+git diff ea7103d..HEAD -- App/NativeReceiver.swift App/ReceiverViewController.swift \
+  App/ReceiverConfiguration.swift App/CarPlayInfo.swift App/Info.plist
+
+# Kove 协议/工具
+git show HEAD:docs/kove/protocol.md
+git show HEAD:Tools/kove/kove_sender.py
+```
