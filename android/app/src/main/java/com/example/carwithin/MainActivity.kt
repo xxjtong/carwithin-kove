@@ -127,7 +127,10 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (hasWifiPermission()) {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
+            stateModel() == InstrumentModel.KOVE) {
+            projection?.selectModel(InstrumentModel.KOVE)
+        } else if (hasWifiPermission()) {
             wifiPermissionDenied = false
             projection?.scan()
         } else {
@@ -135,6 +138,7 @@ class MainActivity : ComponentActivity() {
             wifiPermissionDenied = true
         }
     }
+    private fun stateModel(): InstrumentModel? = projection?.state?.value?.model
     private var pendingVehicleScan = false
     private var pendingVehiclePair: NinebotVehicle? = null
     private val vehiclePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -637,7 +641,12 @@ class MainActivity : ComponentActivity() {
             Setting(Icons.Outlined.Build, Gray, "显示区域", enabled = !state.outputRunning) { editingArea = true }
             Rule()
             Setting(Icons.Outlined.CheckCircle, Blue, state.connection)
-            if (!state.connected && !state.connecting) {
+            if (state.model == InstrumentModel.KOVE) {
+                Rule()
+                Setting(Icons.Outlined.Refresh, Blue, "重新检测凯越车机 Wi-Fi", "需先在系统 Wi-Fi 连接 192.168.13.x 热点") {
+                    service.connectKove()
+                }
+            } else if (!state.connected && !state.connecting) {
                 Rule()
                 Setting(Icons.Outlined.Search, Blue, "扫描仪表", onClick = ::scan)
                 if (wifiPermissionDenied) {
@@ -675,7 +684,9 @@ class MainActivity : ComponentActivity() {
                 Setting(ImageVector.vectorResource(R.drawable.ic_test_grid), Orange, "动态测试图", enabled = state.connected) { service.startOutput(true) }
             }
         }
-        Text("让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),
+        Text(if (state.model == InstrumentModel.KOVE)
+            "凯越 800X：先在系统 Wi-Fi 连接车机热点（192.168.13.x），再点“重新检测凯越车机 Wi-Fi”。"
+        else "让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         if (editingArea) {
             OutputDisplayAreaDialog(state.model, service.displayArea(state.model), dismiss = { editingArea = false }) {

@@ -26,6 +26,7 @@ final class KoveConnection {
     private DataOutputStream videoOut;
     private DataOutputStream controlOut;
     private int sequence;
+    private KoveWeather weather;
 
     KoveConnection(Context context, StreamProfile profile, Listener listener) {
         this.context = context.getApplicationContext();
@@ -55,6 +56,8 @@ final class KoveConnection {
         });
         listener.log("凯越：11111/11113 已连接，" + profile.width() + "×" + profile.height()
                 + " @" + profile.fps() + "fps");
+        weather = new KoveWeather(context, this::sendWeather);
+        weather.start();
     }
 
     private Socket connect(int port) throws IOException {
@@ -163,6 +166,7 @@ final class KoveConnection {
     }
 
     synchronized void stop() {
+        if (weather != null) { weather.stop(); weather = null; }
         closeQuietly(videoOut); closeQuietly(controlOut);
         closeQuietly(video); closeQuietly(control);
         videoOut = null; controlOut = null; video = null; control = null;
