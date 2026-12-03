@@ -28,7 +28,7 @@
 | 文档 | 内容 |
 |---|---|
 | [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md) | 相对上游的全部定制：功能总览、代码改动、设置键、边界 |
-| [kove/android-port.md](kove/android-port.md) | Android 移植细节：CarLife 来源、EY 输出、画布/显示区域、构建与验证 |
+| [kove/android-port.md](kove/android-port.md) | Android 移植细节：CarLife 来源、EY 输出、画布/显示区域、构建与验证；**§9 与 iOS 1.0.9.12 的差距** |
 | [kove/protocol.md](kove/protocol.md) | EY 协议：帧格式、11111/11113、OK 参数、天气/激活 JSON、时序 |
 | [kove/protocol.docx](kove/protocol.docx) | 协议 Word 版（由 Markdown 整理，便于分享） |
 

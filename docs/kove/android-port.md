@@ -4,6 +4,7 @@
 > 本仓库：`android/`
 > 当前版本：`1.0.7-kove9`（versionCode 12）
 > 产物：`工具/CarWithin/android/CarWithin-Kove-Android-1.0.7-kove9-release.apk`（本地构建，不入库）
+> **与 iOS 的差距**：iOS 已到 `1.0.9.12`，Android 仍是 `1.0.7-kove9`（详见第 9 节）
 
 ---
 
@@ -227,3 +228,54 @@ Mac 侧 `Tools/kove/mac_headunit/fake_headunit.py` 监听 21111/21113，通过 `
 | `1.0.7-kove7` | 取消「开始投屏」，首页启动 CarLife 自动投送；默认画布 592×770 |
 | `1.0.7-kove8` | 定位权限/天气重试/GPS 海拔；自动启停全流程；CarWith 30fps 请求 |
 | `1.0.7-kove9` | TWC 天气码 + 7 天预报；5 秒断网巡检连续 2 次停止 CarLife；当前版本 |
+
+## 9. 与 iOS 1.0.9.12 的差距（2026-12-04 核对）
+
+Android 侧天气实现集中在 `KoveWeather.java`，与 iOS 的 `KoveWeatherProvider` 已产生代差。
+
+### 9.1 图标码映射仍是旧表（6 处错误）
+
+`twcCode()` 与 iOS `1.0.9.11` 及更早版本完全一致，尚未跟进 `1.0.9.12` 的官方表修正：
+
+| 行 | 当前 | 应为（IBM/TWC 官方） |
+|---|---|---|
+| `case 61` | `11` | **`12`**（11 是 Showers，小雨是 Rain） |
+| `case 80` | `39` | **`isDay ? 39 : 45`** |
+| `case 81` | `12` | **`isDay ? 39 : 45`**（81 是阵雨，不是连续性雨） |
+| `case 71` | `14` | **`16`**（14 是 Snow Showers） |
+| `case 85` | `41` | **`isDay ? 41 : 46`** |
+| `case 45/46/47` | 缺文本 | `twcText()` 应补夜间阵雨/阵雪/雷阵雨 |
+
+`twcText()` 中 `11 → "Light Rain"`、`14 → "Light Snow"` 同样与官方名称不符
+（官方 11 = Showers、14 = Snow Showers）。车机不显示文本，暂无可见影响。
+
+### 9.2 仍保留伪造兜底（iOS 已于 1.0.9.2 删除）
+
+```java
+if (!data.has("currentTemp")) data.put("currentTemp", "20");
+if (!data.has("weather"))     data.put("weather", "晴");
+if (!data.has("code"))        data.put("code", "32");
+```
+
+取不到数据时仪表会显示 **20℃ / 晴 / 太阳图标**。iOS 侧已改为
+「继续重发上次成功值；从未成功则只发海拔 + 未知图标（44），绝不发假数据」，
+理由见 `docs/releases/1.0.9-series.md` §3.2。
+
+### 9.3 其他差异
+
+| 项 | iOS 1.0.9.12 | Android 1.0.7-kove9 |
+|---|---|---|
+| 失败重试 | 0.8 秒重试一次 | 无 |
+| 查询/推送节奏 | 查 60 秒 / 推 10 秒 | 待核对 |
+| `forecastList` | 不发 | 发 7 天占位预报 |
+| 打开 App 预热 | `KoveWeatherProvider.init()` | 待核对 |
+| 断联自动停止 | 180 秒无帧即停 | 未知 |
+| 日志 | `天气：取数成功 5℃ code=4 海拔 420m` | `凯越：天气 5℃ 晴 code=4 海拔 420m` |
+
+### 9.4 对齐方案（未执行，待决定）
+
+| 方案 | 内容 | 风险 |
+|---|---|---|
+| A | 只同步 `twcCode()` 映射 | 最小 |
+| B | A + 删除伪造兜底 | 小，行为与 iOS 一致 |
+| C | 全量对齐（重试、节奏、预热、断联停止） | 大，等于在 Android 重做 11 次迭代 |
