@@ -197,6 +197,7 @@ final class NativeReceiver {
                                 width: configuration.koveCanvasWidth,
                                 height: configuration.koveCanvasHeight,
                                 autoMirrorType: configuration.koveMirrorAutoType,
+                                preMirrorType: configuration.koveMirrorPreType,
                                 onLog: { [weak self] in self?.log($0) },
                                 requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "凯越解码恢复") })
                 if configuration.koveWeatherEnabled {
@@ -431,6 +432,11 @@ final class NativeReceiver {
     /// 切页测试：向车机发 {"fun":"mirror","type":…}，用于验证是否存在“自动进镜像页”指令。
     func probeKoveMirror(type: String, port: UInt16) {
         queue.async { [weak self] in self?.kove.probeMirror(type: type, port: port) }
+    }
+
+    /// 一键扫描：连续尝试多组 fun/type，观察仪表是否跳页。
+    func scanKoveMirror() {
+        queue.async { [weak self] in self?.kove.scanMirror() }
     }
 
     private func stopOnQueue() {
@@ -691,8 +697,11 @@ final class KoveOutput {
     private var testTimer: DispatchSourceTimer?
     private var autoMirrorType = ""
     private var autoMirrorSent = false
+    private var preMirrorType = ""
+    private var scanIndex = 0
 
     func start(targetAddress: String, width: Int = 592, height: Int = 800, autoMirrorType: String = "",
+               preMirrorType: String = "",
                onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -700,6 +709,8 @@ final class KoveOutput {
             self.target = targetAddress
             self.autoMirrorType = autoMirrorType.trimmingCharacters(in: .whitespacesAndNewlines)
             self.autoMirrorSent = false
+            self.preMirrorType = preMirrorType.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.scanIndex = 0
             self.canvasWidth = max(320, width & ~1)
             self.canvasHeight = max(320, height & ~1)
             self.onLog = onLog
@@ -707,7 +718,15 @@ final class KoveOutput {
             self.running = true
             self.log("凯越：连接 \(targetAddress):11113/11111；启动后在仪表按 ESC 切到导航页")
             self.startControl()
-            self.startVideo()
+            if self.preMirrorType.isEmpty {
+                self.startVideo()
+            } else {
+                self.log("凯越：先发切页命令 mirror type=\(self.preMirrorType)，1.5 秒后再连视频通道")
+                self.queue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                    guard let self, self.running else { return }
+                    self.startVideo()
+                }
+            }
         }
     }
 
@@ -986,6 +1005,44 @@ final class KoveOutput {
         }
     }
 
+    /// 一键扫描：按序尝试多组 fun/type，仪表一跳页就能定位到具体组合。
+    private static let scanCandidates: [(String, String)] = {
+        var out: [(String, String)] = []
+        for fun in ["mirror", "page", "screen", "switch", "display", "navi", "show", "open"] {
+            for type in ["1", "2"] { out.append((fun, type)) }
+        }
+        return out
+    }()
+
+    func scanMirror() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard self.running, self.controlReady, self.control != nil else {
+                self.log("凯越：扫描需要 11113 控制通道，请先启动投屏")
+                return
+            }
+            self.scanIndex = 0
+            self.log("凯越：开始扫描切页指令，共 \(Self.scanCandidates.count) 组，间隔 1.2 秒；仪表一跳页就记下序号")
+            self.scanStep()
+        }
+    }
+
+    private func scanStep() {
+        guard running, controlReady else {
+            log("凯越：扫描中断（控制通道已断开）")
+            return
+        }
+        guard scanIndex < Self.scanCandidates.count else {
+            log("凯越：扫描结束，共 \(Self.scanCandidates.count) 组；仪表始终未跳页说明协议层没有该指令")
+            return
+        }
+        let (fun, type) = Self.scanCandidates[scanIndex]
+        scanIndex += 1
+        log("凯越：扫描 #\(scanIndex)/\(Self.scanCandidates.count) fun=\(fun) type=\(type)")
+        sendEY(["fun": fun, "type": type])
+        queue.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.scanStep() }
+    }
+
     private func sendEY(_ object: [String: Any], on connection: NWConnection) {
         guard let json = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
         var frame = Data("EY".utf8)
@@ -1031,6 +1088,10 @@ final class KoveOutput {
                 self.controlReady = true
                 self.log("凯越：11113 控制通道已连接")
                 self.sendEY(["fun": "activate", "type": "1"])
+                if !self.preMirrorType.isEmpty {
+                    self.log("凯越：启动前置切页 mirror type=\(self.preMirrorType)（推流前）")
+                    self.sendEY(["fun": "mirror", "type": self.preMirrorType])
+                }
                 if let weather = self.latestWeather {
                     self.sendEY(["fun": "weather", "data": weather])
                 }

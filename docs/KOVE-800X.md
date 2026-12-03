@@ -14,8 +14,8 @@
 
 | 项目 | 值 |
 |---|---|
-| iOS 显示版本 | **1.0.7.5** |
-| iOS Build | 24 |
+| iOS 显示版本 | **1.0.7.6** |
+| iOS Build | 25 |
 | Android 版本 | **1.0.7-kove9**（versionCode 12） |
 | 基线 | CarWithin 1.0.7（已合并上游 `v1.0.7`） |
 | 输出菜单名 | **凯越 800X 硬汉** |
@@ -42,7 +42,7 @@
 | `App/ReceiverConfiguration.swift` | 新增 `koveEnabled` |
 | `App/CarPlayInfo.swift` | 凯越输出时 CarPlay 安全区 592×770（顶 0/底 30），Dock 不被仪表底栏完全遮住 |
 | `App/Info.plist` | 定位说明改为“读取 Wi-Fi 名称、海拔和本地天气” |
-| `App/Info.plist` | 版本 1.0.7.5 / Build 24 |
+| `App/Info.plist` | 版本 1.0.7.6 / Build 25 |
 
 ### 协议行为
 
@@ -176,6 +176,7 @@ Android 的编码画布默认 592×770（可在输出设置改为 592×800 并�
 | 版本 | 变更 |
 |---|---|
 | Android 1.0.7-kove9 | 当前 Android 版本；TWC 天气码、5 秒停止巡检、release APK |
+| 1.0.7.6 | 切页测试加「推流前先发 type」与「一键扫描」（16 组 fun/type） |
 | 1.0.7.5 | 新增「切页测试（实验）」：发送 mirror type=1/2/3/0，可选 11113/11112，支持连接后自动发 |
 | 1.0.7.4 | 天气只推当前位置实时天气：去掉 7 天 `forecastList`，`forecast_days` 改 1，删除相关死代码 |
 | 1.0.7.3 | 天气图标改用官方 TWC 图标码，补齐预报/AQI/能见度等字段；**800X 实车回归通过** |

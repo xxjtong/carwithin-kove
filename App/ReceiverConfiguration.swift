@@ -43,6 +43,7 @@ struct ReceiverConfiguration {
     var koveWeatherEnabled = true
     var koveMirrorProbePort = 11113
     var koveMirrorAutoType = ""
+    var koveMirrorPreType = ""
 
     var cfmotoAddress: String?
     var cfmotoProfile: CfmotoProfile?
