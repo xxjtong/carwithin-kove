@@ -490,7 +490,7 @@ KoveOutput
 
 | 项目 | 状态 |
 |---|---|
-| 自动切页命令 | 未发现；实测手动 ESC（App 侧也无切页指令，见 §11） |
+| 自动切页命令 | **未找到**。App 的 start mirror 就是我们已在发的 `0x04 MIRROR_START`；`ConfigConstants.CONFIG_Mirror = "mirror"` 对应 `{"fun":"mirror","type":"0"}`（抓包只在**停止**时出现）。`type` 是否为 1/2 可触发进页**待实测**：`Tools/kove/try_mirror_switch.py` |
 | 触摸回传 | **App 侧根本不上报触摸**：无 touch 类 JSON、无对应 func；固件的 `sendTouchEvent` 痕迹未在应用层使用 |
 | 音频 | 未发现 AUDIO 帧；车机无喇叭（`Func.AUDIO_DATA=1` 仅为协议占位） |
 | JPEG 模式 | **确认是应用侧正式能力**：`Func.JPEG=7` + `ScreenRecorder`/MediaProjection 抓屏 + `zipRate` 质量参数；未在车机实测（见 §11） |
@@ -498,7 +498,7 @@ KoveOutput
 | BLE 控制/授权 | 服务 `0000aaa0-…`、特征 `aaa1–aaa9`；应用侧只有 `aaa7/aaa8` 读写日志，**没有 `configMirror` 这个字符串**——该名称来自固件符号，不是 App 协议名 |
 | 多客户端 | 实测单客户端；App 侧无相关逻辑，应为固件限制 |
 | 不同固件 | `ver` 字段可能变化；App 未做版本分支，未做多版本对比 |
-| 11112/11115 | App 内定义，车机未开放；投屏不依赖 |
+| 11112/11115 | App 内定义，车机未开放；投屏不依赖。注意 `ConfigConstants.TCP_PORT = 11112`、`TCP_PORT_MESSAGE = 11113`，11112 在 App 侧是另一条 TCP 通道（`useTCPMirror`），仍待验证 |
 
 ---
 
