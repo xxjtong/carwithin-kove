@@ -9,6 +9,14 @@
 
 ## 2026-12-03
 
+### iOS 1.0.9.10（Build 36）— 预热逻辑收进定制类
+
+- 预热入口从上游文件 `ReceiverViewController.viewDidLoad` 移入我们自己的
+  `KoveWeatherProvider.init()`：`NativeReceiver` 构造时会一并创建该对象，等于 App 一打开就定位并查一次天气写缓存，
+  连上车机后首帧即可推送。
+- `ReceiverViewController.swift` 因此**没有任何天气相关改动**，后续合并上游时不会在这里冲突。
+- 其余行为同 1.0.9.9：`start` 幂等、输出停止走 `detach()` 保持缓存刷新。
+
 ### iOS 1.0.9.9（Build 35）— 打开 App 即预热天气/海拔
 
 - **App 启动时预热**：`viewDidLoad` 调 `receiver.primeKoveWeather()`，立刻申请定位、查一次天气并写入缓存；

@@ -520,14 +520,6 @@ final class NativeReceiver {
     private static func containsRandomAccess(_ accessUnit: Data, codec: VideoCodec) -> Bool {
         (try? AnnexB.units(in: accessUnit))?.contains { codec.isRandomAccess($0) } ?? false
     }
-    /// App 启动即预热天气：定位 + 查一次，写入缓存；连上车机后首帧就能推送。
-    func primeKoveWeather() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.koveWeather.start(onUpdate: { _ in }, onLog: { [weak self] in self?.log($0) })
-        }
-    }
-
     func showKoveTestPattern() {
         queue.async { [weak self] in self?.kove.showTestPattern() }
     }
@@ -1371,6 +1363,14 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private var lastLogAt = Date.distantPast
     private var lastLogState: String?
     private static let logInterval: TimeInterval = 60
+
+    override init() {
+        super.init()
+        // App 一打开就预热：NativeReceiver 构造时本对象随之创建，
+        // 立刻定位 + 查一次天气写入缓存；连上车机后首帧即可推送。
+        // 这段属于定制逻辑，刻意放在定制类内部，避免改动上游的视图控制器。
+        start(onUpdate: { _ in }, onLog: nil)
+    }
 
     func start(onUpdate: @escaping ([String: Any]) -> Void, onLog: ((String) -> Void)? = nil) {
         self.onUpdate = onUpdate
