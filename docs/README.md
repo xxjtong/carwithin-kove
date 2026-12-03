@@ -13,6 +13,13 @@
 | [KOVE-800X.md](KOVE-800X.md) | 使用手册：iOS / Android 安装、菜单、投屏步骤、限制 |
 | [TOOLING.md](TOOLING.md) | 构建、CI、配件认证注入、侧载签名/安装、上游合并、排错 |
 | [../CHANGELOG.md](../CHANGELOG.md) | iOS / Android 统一版本与优化记录 |
+| [releases/](releases/) | 逐版本变更说明（改动范围、行为对比、验证、回滚） |
+
+## 发布说明
+
+| 版本 | 内容 |
+|---|---|
+| [1.0.7.4](releases/1.0.7.4.md) | 天气改为只推当前位置实时天气 + 海拔，不再下发 7 天 `forecastList`（2026-12-03） |
 
 ## 定制实现
 
@@ -50,6 +57,7 @@
 ## 维护约定
 
 1. **版本号**：iOS `1.0.7.x`（`CFBundleShortVersionString` / `CFBundleVersion` 同步 +1）；Android `1.0.7-koveN`（`versionCode` +1）。
-2. 每次改代码：更新对应文档（使用/实现/协议），并在 [../CHANGELOG.md](../CHANGELOG.md) 增加一条。
+2. 每次改代码：更新对应文档（使用/实现/协议），并在 [../CHANGELOG.md](../CHANGELOG.md) 增加一条；
+   涉及用户可见行为变化的版本，另写 `releases/<版本>.md`（照 1.0.7.4 的结构：为什么改、改动清单、行为对比、验证、回滚）。
 3. 构建、签名、安装的命令统一写在 [TOOLING.md](TOOLING.md)，其他文档只引用，不重复维护。
 4. 历史验收记录不删除，保留日期与结论；失效结论在文首标注或迁入“历史记录”。

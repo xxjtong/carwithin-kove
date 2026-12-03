@@ -16,6 +16,7 @@
 - 删除随之失效的 `forecastList(daily:)`、`twcText(_:)`、`weekday(_:)` 与兜底报文中的预报字段。
 - Android 侧沿用原报文，本次不改。
 - **验证状态更新**：iOS 与 Android 均已在 800X 实车出画（Android 画面源为 CarWith/Car+ 的 CarLife）。
+- 详细变更说明（行为对比、验证、回滚）：[docs/releases/1.0.7.4.md](docs/releases/1.0.7.4.md)。
 
 ### 构建与产物（iOS / Android）
 
