@@ -75,7 +75,7 @@ final class NativeReceiver {
     private let motorcyclePXC = CfmotoOutput(name: "motorcycle-pxc")
     private let cfmoto5 = CfmotoOutput(name: "cfmoto5")
     private let cfmoto62 = CfmotoOutput(name: "cfmoto62")
-    private let kove = KoveOutput()
+    private let kove = KoveEYOutput()
     private let koveWeather = KoveWeatherProvider()
     var onCfmotoState: ((String) -> Void)?
     private let tailing = TailingOutput()
@@ -833,7 +833,7 @@ final class NativeReceiver {
 
 /// 凯越仪表投屏：11113 控制（EY+JSON）+ 11111 视频（AA BB CC）。
 /// 车机先回 OK 参数，再按 592×800/30fps/2000kbps 推 H.264。
-final class KoveOutput {
+final class KoveEYOutput {
     private let queue = DispatchQueue(label: "CarWithin.kove", qos: .userInitiated)
     private var control: NWConnection?
     private var controlReady = false
