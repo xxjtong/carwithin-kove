@@ -1230,7 +1230,7 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             URLQueryItem(name: "longitude", value: String(format: "%.4f", loc.coordinate.longitude)),
             URLQueryItem(name: "current", value: "temperature_2m,relative_humidity_2m,is_day,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,visibility"),
             URLQueryItem(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max"),
-            URLQueryItem(name: "forecast_days", value: "7"),
+            URLQueryItem(name: "forecast_days", value: "1"),
             URLQueryItem(name: "timezone", value: "auto")
         ]
         var request = URLRequest(url: comps.url!)
@@ -1312,45 +1312,16 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         if let sun = daily["sunrise"] as? [String], let first = sun.first { weather["sunrise"] = String(first.suffix(5)) }
         if let sun = daily["sunset"] as? [String], let first = sun.first { weather["sunset"] = String(first.suffix(5)) }
         weather["pubDate"] = pubDate(date)
-        weather["forecastList"] = forecastList(daily: daily)
         if weather["currentTemp"] == nil { weather["currentTemp"] = "20" }
         if weather["weather"] == nil { weather["weather"] = "晴" }
         return weather
     }
 
-    private static func forecastList(daily: [String: Any]) -> [[String: Any]] {
-        let dates = daily["time"] as? [String] ?? []
-        let codes = daily["weather_code"] as? [NSNumber] ?? []
-        let highs = daily["temperature_2m_max"] as? [NSNumber] ?? []
-        let lows = daily["temperature_2m_min"] as? [NSNumber] ?? []
-        var list: [[String: Any]] = []
-        for i in 0..<min(7, dates.count) {
-            let wmo = i < codes.count ? codes[i].intValue : 0
-            let code = twcCode(wmo, isDay: true)
-            list.append([
-                "code": String(code),
-                "day": weekday(dates[i]),
-                "date": dates[i],
-                "text": twcText(code),
-                "weather": weatherText(wmo),
-                "low": i < lows.count ? String(lows[i].intValue) : "--",
-                "high": i < highs.count ? String(highs[i].intValue) : "--"
-            ])
-        }
-        return list
-    }
-
     private static func buildPlaceholder(date: Date) -> [String: Any] {
-        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "zh_CN")
-        let today = df.string(from: date)
         var weather: [String: Any] = [
             "code": "32", "weather": "晴", "currentTemp": "20", "highTemp": "20", "lowTemp": "10",
             "humidity": "50", "pressure": "1013", "visibility": "10", "wind": "南风 1级",
-            "uv": "弱", "aqi": "良", "sunrise": "07:00", "sunset": "18:00",
-            "forecastList": [[
-                "code": "32", "day": weekday(today), "date": today, "text": twcText(32),
-                "weather": "晴", "low": "10", "high": "20"
-            ]]
+            "uv": "弱", "aqi": "良", "sunrise": "07:00", "sunset": "18:00"
         ]
         weather["pubDate"] = pubDate(date)
         return weather
@@ -1361,68 +1332,6 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         let tf = DateFormatter(); tf.dateFormat = "HH:mm"; tf.locale = Locale(identifier: "zh_CN")
         let wf = DateFormatter(); wf.dateFormat = "EEEE"; wf.locale = Locale(identifier: "zh_CN")
         return ["date": df.string(from: date), "time": tf.string(from: date), "week": wf.string(from: date)]
-    }
-
-    private static func weekday(_ ymd: String) -> String {
-        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "en_US_POSIX")
-        guard let date = df.date(from: ymd) else { return "" }
-        let wf = DateFormatter(); wf.dateFormat = "EEEE"; wf.locale = Locale(identifier: "zh_CN")
-        return wf.string(from: date)
-    }
-
-    /// Open-Meteo 使用 WMO 天气码；凯越车机按 Weather.com/TWC 图标码取图标（晴=32、多云=26）。
-    private static func twcCode(_ wmo: Int, isDay: Bool) -> Int {
-        switch wmo {
-        case 0: return isDay ? 32 : 31
-        case 1: return isDay ? 34 : 33
-        case 2: return isDay ? 30 : 29
-        case 3: return 26
-        case 45, 48: return 20
-        case 51, 53, 55: return 9
-        case 56, 57: return 8
-        case 61: return 11
-        case 63: return 12
-        case 65: return 40
-        case 66, 67: return 10
-        case 71: return 14
-        case 73: return 16
-        case 75: return 42
-        case 77: return 13
-        case 80: return 39
-        case 81: return 12
-        case 82: return 40
-        case 85: return 41
-        case 86: return 42
-        case 95: return 4
-        case 96, 99: return 35
-        default: return 44
-        }
-    }
-
-    private static func twcText(_ code: Int) -> String {
-        switch code {
-        case 32: return "Sunny"
-        case 34, 33: return "Fair"
-        case 30, 29: return "Partly Cloudy"
-        case 26, 27: return "Cloudy"
-        case 20, 45, 48: return "Fog"
-        case 9: return "Drizzle"
-        case 8: return "Freezing Drizzle"
-        case 11: return "Light Rain"
-        case 12: return "Rain"
-        case 40: return "Heavy Rain"
-        case 10: return "Freezing Rain"
-        case 14: return "Light Snow"
-        case 16: return "Snow"
-        case 42: return "Heavy Snow"
-        case 13: return "Flurries"
-        case 39: return "Scattered Showers"
-        case 41: return "Scattered Snow Showers"
-        case 4: return "Thunderstorms"
-        case 35: return "Mixed Rain and Hail"
-        case 31: return "Clear"
-        default: return "Not Available"
-        }
     }
 
     private static func weatherText(_ code: Int) -> String {

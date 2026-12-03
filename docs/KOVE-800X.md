@@ -14,8 +14,8 @@
 
 | 项目 | 值 |
 |---|---|
-| iOS 显示版本 | **1.0.7.3** |
-| iOS Build | 22 |
+| iOS 显示版本 | **1.0.7.4** |
+| iOS Build | 23 |
 | Android 版本 | **1.0.7-kove9**（versionCode 12） |
 | 基线 | CarWithin 1.0.7（已合并上游 `v1.0.7`） |
 | 输出菜单名 | **凯越 800X 硬汉** |
@@ -24,7 +24,7 @@
 | 车机协议 | EY：TCP **11111**（视频）+ **11113**（控制） |
 | CarPlay 安全区 | **592×770**（顶部 0，底部 30） |
 | 天气/海拔 | **每 10 秒**刷新 |
-| 实车验收 | **1.0.7.3 已回归通过**（iPhone + 800X，2026-12-03；长时间运行/其他固件仍待验证） |
+| 实车验收 | **1.0.7.3 已回归通过**（iPhone + 800X，2026-12-03）；1.0.7.4 仅删 `forecastList`，待复验天气 |
 | 基线标签 | `v1.0.7.3`（首个双端齐备 + 实车回归通过的版本，回退用） |
 
 版本规则：以后每次修改，最后一位 +1（1.0.7.3、1.0.7.4……），`CFBundleVersion` 同步 +1。
@@ -42,7 +42,7 @@
 | `App/ReceiverConfiguration.swift` | 新增 `koveEnabled` |
 | `App/CarPlayInfo.swift` | 凯越输出时 CarPlay 安全区 592×770（顶 0/底 30），Dock 不被仪表底栏完全遮住 |
 | `App/Info.plist` | 定位说明改为“读取 Wi-Fi 名称、海拔和本地天气” |
-| `App/Info.plist` | 版本 1.0.7.3 / Build 22 |
+| `App/Info.plist` | 版本 1.0.7.4 / Build 23 |
 
 ### 协议行为
 
@@ -81,7 +81,7 @@ gh workflow run build.yml -R "$REPO" --ref main
 gh run watch <run-id> -R "$REPO" --exit-status
 
 # 2) 下载未签名 IPA 到本地产物目录（artifact 名与文件名都带版本号）
-VER=1.0.7.3
+VER=1.0.7.4
 gh run download <run-id> -R "$REPO" -n "CarWithin-${VER}-unsigned" -D dist/ios
 
 # 3) 注入配件认证（取自官方或上一版 IPA），生成可侧载的 identity 包
@@ -176,6 +176,7 @@ Android 的编码画布默认 592×770（可在输出设置改为 592×800 并�
 | 版本 | 变更 |
 |---|---|
 | Android 1.0.7-kove9 | 当前 Android 版本；TWC 天气码、5 秒停止巡检、release APK |
+| 1.0.7.4 | 天气只推当前位置实时天气：去掉 7 天 `forecastList`，`forecast_days` 改 1，删除相关死代码 |
 | 1.0.7.3 | 天气图标改用官方 TWC 图标码，补齐预报/AQI/能见度等字段；**800X 实车回归通过** |
 | 1.0.7.2 | 「凯越 800X 硬汉」移到「凯越」分组首位 |
 | 1.0.7.1 | 合并上游 1.0.7；保留 EY 输出，BMS 骑行记录改用上游实现 |
