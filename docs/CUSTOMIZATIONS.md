@@ -1,7 +1,7 @@
 # CarWithin 凯越 800X 定制说明（相对上游）
 
 > 上游：<https://github.com/xmz28/CarWithin>  
-> 本仓库：<https://github.com/xxjtong/carwithin-kove>（私有）  
+> 本仓库：<https://github.com/xxjtong/carwithin-kove>（公开分支，AGPL-3.0-only）  
 > 基线：本仓库首个提交 `ea7103d`（上游 iOS 版快照）  
 > 当前：iOS `1.0.7.3`（已合并上游 `v1.0.7`）；Android 移植见 `docs/kove/android-port.md`
 
