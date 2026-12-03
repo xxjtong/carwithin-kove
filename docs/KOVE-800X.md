@@ -14,8 +14,8 @@
 
 | 项目 | 值 |
 |---|---|
-| iOS 显示版本 | **1.0.9.1** |
-| iOS Build | 27 |
+| iOS 显示版本 | **1.0.9.12** |
+| iOS Build | 38 |
 | Android 版本 | **1.0.7-kove9**（versionCode 12） |
 | 基线 | CarWithin 1.0.7（已合并上游 `v1.0.7`） |
 | 输出菜单名 | **凯越 800X 硬汉** |
@@ -42,7 +42,7 @@
 | `App/ReceiverConfiguration.swift` | 新增 `koveEnabled` |
 | `App/CarPlayInfo.swift` | 凯越输出时 CarPlay 安全区 592×770（顶 0/底 30），Dock 不被仪表底栏完全遮住 |
 | `App/Info.plist` | 定位说明改为“读取 Wi-Fi 名称、海拔和本地天气” |
-| `App/Info.plist` | 版本 1.0.9.1 / Build 27 |
+| `App/Info.plist` | 版本 1.0.9.12 / Build 38 |
 
 ### 协议行为
 
@@ -81,7 +81,7 @@ gh workflow run build.yml -R "$REPO" --ref main
 gh run watch <run-id> -R "$REPO" --exit-status
 
 # 2) 下载未签名 IPA 到本地产物目录（artifact 名与文件名都带版本号）
-VER=1.0.9.1
+VER=1.0.9.12
 gh run download <run-id> -R "$REPO" -n "CarWithin-${VER}-unsigned" -D dist/ios
 
 # 3) 注入配件认证（取自官方或上一版 IPA），生成可侧载的 identity 包
@@ -183,6 +183,17 @@ Android 的编码画布默认 592×770（可在输出设置改为 592×800 并�
 | 版本 | 变更 |
 |---|---|
 | Android 1.0.7-kove9 | 当前 Android 版本；TWC 天气码、5 秒停止巡检、release APK |
+| 1.0.9.12 | 天气图标码按 IBM/TWC 官方表修正（小雨/阵雨/小雪/夜间变体共 6 处） |
+| 1.0.9.11 | 断联 180 秒自动停止；视频失败日志去重；连接后 +1s/+3s 补发天气 |
+| 1.0.9.10 | 预热逻辑从上游 `viewDidLoad` 收进 `KoveWeatherProvider.init()` |
+| 1.0.9.9 | 打开 App 即预热定位与天气，写入缓存 |
+| 1.0.9.8 | 天气查询 60 秒 / 推送 10 秒 |
+| 1.0.9.7 | 固定 10 秒刷新；删除网络检测、位移检测、垂直精度过滤；日志限频 |
+| 1.0.9.6 | 网络恢复补取、海拔精度过滤、取数日志 |
+| 1.0.9.5 | 恢复 v1.0.7.x 的"重发上次成功值"行为（修复注册回归） |
+| 1.0.9.4 | 不再发 "?"；文本与图标同源 |
+| 1.0.9.3 | 预取 + 重试 + 失效标记 |
+| 1.0.9.2 | 去掉伪造的 20℃/晴 兜底；加天气缓存；取整改四舍五入 |
 | 1.0.9.1 | 基线升级到上游 1.0.9；`.kove` 持久化值改 100，升级后需重选输出 |
 | 1.0.7.7 | 移除 1.0.7.5/1.0.7.6 的「切页测试」入口，投屏行为回到 1.0.7.4 |
 | 1.0.7.4 | 天气只推当前位置实时天气：去掉 7 天 `forecastList`，`forecast_days` 改 1，删除相关死代码 |

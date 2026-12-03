@@ -3,7 +3,7 @@
 > 上游：<https://github.com/xmz28/CarWithin>  
 > 本仓库：<https://github.com/xxjtong/carwithin-kove>（公开分支，AGPL-3.0-only）  
 > 基线：本仓库首个提交 `ea7103d`（上游 iOS 版快照）  
-> 当前：iOS `1.0.9.1`（已合并上游 `v1.0.9`）；Android 仍为 `1.0.7-kove9`（上游 Android 1.0.9 待合并，见 `docs/kove/android-port.md`）
+> 当前：iOS `1.0.9.12`（已合并上游 `v1.0.9`）；Android 仍为 `1.0.7-kove9`（上游 Android 1.0.9 待合并，见 `docs/kove/android-port.md`）
 
 本文档把本仓库相对上游 iOS 版的**全部定制**整理成可审计清单。
 
@@ -172,8 +172,8 @@ var koveWeatherEnabled = true
 
 ### 3.5 `App/Info.plist`
 
-- `CFBundleShortVersionString`：`1.0.9.1`
-- `CFBundleVersion`：`27`
+- `CFBundleShortVersionString`：`1.0.9.12`
+- `CFBundleVersion`：`38`
 - 定位权限说明加入“读取 Wi-Fi 名称、海拔和本地天气”。
 
 ### 3.6 `.github/workflows/build.yml` / `android.yml`
@@ -273,6 +273,11 @@ var koveWeatherEnabled = true
 | 版本 | 内容 |
 |---|---|
 | 1.0.9.1 | 基线升级到上游 1.0.9；上游已收编我们的 EY 实现（`.kove800XHard`），本分支仍用 `.kove`（rawValue 100） |
+| 1.0.9.2–9.5 | 天气/海拔链路重做：去除伪造兜底、加缓存、预取重试、恢复"重发上次成功值" |
+| 1.0.9.6–9.8 | 调度收敛：固定推送 10 秒 / 查询 60 秒；删除网络与位移启发式 |
+| 1.0.9.9–9.10 | 打开 App 即预热；逻辑收进 `KoveWeatherProvider`，上游文件零改动 |
+| 1.0.9.11 | 断联 180 秒自动停止 + 视频失败日志去重 |
+| 1.0.9.12 | WMO→TWC 映射按 IBM 官方表修正（6 处） |
 | 1.0.7.4 | 天气只推当前位置实时天气，去掉 7 天 forecastList |
 | 1.0.7.3 | 天气按官方 TWC 图标码映射，补齐 forecastList/aqi/visibility/pressure |
 | 1.0.7.2 | 凯越输出入口移到「凯越」分组首位 |
