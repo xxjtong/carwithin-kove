@@ -1326,23 +1326,38 @@ final class KoveEYOutput {
     }
 }
 
-// MARK: - 凯越天气/海拔（每分钟刷新）
+// MARK: - 凯越天气/海拔（每 10 秒推送，推送前预取，失败重试一次）
 
 final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private var manager: CLLocationManager?
     private var timer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "CarWithin.kove.weather")
     private var location: CLLocation?
-    private var latest: [String: Any]?
     private var onUpdate: (([String: Any]) -> Void)?
     private var fetching = false
-    private var lastFetch = Date.distantPast
+
+    // 推送节奏：每 10 秒一帧；推送前 1.5 秒预取，保证发出去的是"本周期刚取到的"
+    private static let pushInterval: TimeInterval = 10
+    private static let prefetchLead: TimeInterval = 1.5
+    private static let staleLimit: TimeInterval = 25
+    private static let aqiInterval: TimeInterval = 300
     private static let cacheKey = "koveWeatherCache"
+
+    private var latest: [String: Any]?
+    private var latestAt: Date?
+    private var lastPush = Date.distantPast
+    private var lastPrefetch = Date.distantPast
+    private var lastFetchStart = Date.distantPast
+    private var aqiText: String?
+    private var aqiAt: Date?
 
     func start(onUpdate: @escaping ([String: Any]) -> Void) {
         self.onUpdate = onUpdate
-        // 先用上次成功的真实天气（离线时车机热点没有外网，首帧请求通常失败）
-        if latest == nil { latest = Self.loadCache() }
+        // 先用上次成功的真实天气（车机热点没有外网，首帧请求经常失败）
+        if latest == nil {
+            latest = Self.loadCache()
+            latestAt = latest == nil ? nil : (UserDefaults.standard.object(forKey: cacheKey + "At") as? Date)
+        }
         DispatchQueue.main.async {
             let m = CLLocationManager()
             m.delegate = self
@@ -1351,8 +1366,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             m.startUpdatingLocation()
             self.manager = m
         }
+        queue.async { self.prefetch(force: true) }
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 2, repeating: 10)
+        t.schedule(deadline: .now() + 1, repeating: 1)
         t.setEventHandler { [weak self] in self?.tick() }
         t.resume()
         timer = t
@@ -1371,32 +1387,67 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         let status = manager.authorizationStatus
         if status == .authorizedWhenInUse || status == .authorizedAlways {
             manager.startUpdatingLocation()
-            queue.async { self.refresh(force: true) }
+            queue.async { self.prefetch(force: true) }
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
         queue.async {
+            let moved = self.location.map { $0.distance(from: loc) > 500 } ?? true
             self.location = loc
-            self.tick()
+            if moved { self.prefetch(force: true) }
         }
     }
 
+    /// 每秒驱动：到点推送；推送前 1.5 秒预取一次数据。
     private func tick() {
+        guard onUpdate != nil else { return }
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastPush)
+        if elapsed >= Self.pushInterval {
+            lastPush = now
+            push(at: now)
+            return
+        }
+        if Self.pushInterval - elapsed <= Self.prefetchLead, lastPrefetch < lastPush {
+            lastPrefetch = now
+            prefetch(force: false)
+        }
+    }
+
+    /// 推送当前数据。数据缺失或过期时明确投递"?"，绝不使用假数据。
+    private func push(at now: Date) {
         guard let onUpdate else { return }
         var data = latest ?? [:]
         if let loc = location { data["altitude"] = String(Int(loc.altitude.rounded())) }
-        if !data.isEmpty { onUpdate(data) }
-        refresh(force: false)
+        let stale = latestAt.map { now.timeIntervalSince($0) > Self.staleLimit } ?? true
+        if stale {
+            data["currentTemp"] = "?"
+            data["weather"] = "?"
+            data["code"] = "44"
+            data["highTemp"] = "?"
+            data["lowTemp"] = "?"
+            data["humidity"] = "?"
+            data["pressure"] = "?"
+            data["visibility"] = "?"
+            data["wind"] = "?"
+            data["aqi"] = "?"
+            data["uv"] = "?"
+        }
+        onUpdate(data)
     }
 
-    private func refresh(force: Bool) {
-        guard let loc = location else { return }
-        if fetching { return }
-        if !force, Date().timeIntervalSince(lastFetch) < 55 { return }
+    private func prefetch(force: Bool) {
+        guard onUpdate != nil, let loc = location, !fetching else { return }
+        if !force, Date().timeIntervalSince(lastFetchStart) < Self.pushInterval - 2 { return }
         fetching = true
-        lastFetch = Date()
+        lastFetchStart = Date()
+        requestWeather(loc: loc, attempt: 1)
+    }
+
+    private func requestWeather(loc: CLLocation, attempt: Int) {
+        guard onUpdate != nil else { fetching = false; return }
         var comps = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         comps.queryItems = [
             URLQueryItem(name: "latitude", value: String(format: "%.4f", loc.coordinate.latitude)),
@@ -1407,28 +1458,57 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             URLQueryItem(name: "timezone", value: "auto")
         ]
         var request = URLRequest(url: comps.url!)
-        request.timeoutInterval = 10
+        request.timeoutInterval = 6
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
             guard let self else { return }
             guard let data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let current = obj["current"] as? [String: Any],
                   let daily = obj["daily"] as? [String: Any] else {
-                self.finishRefresh()
+                self.scheduleRetry(loc: loc, attempt: attempt)
                 return
             }
             var weather = Self.buildWeather(current: current, daily: daily, date: Date())
-            if let loc = self.location { weather["altitude"] = String(Int(loc.altitude.rounded())) }
-            self.fetchAQI(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude) { aqi in
-                weather["aqi"] = aqi ?? "—"
-                self.queue.async {
-                    self.latest = weather
-                    Self.saveCache(weather)
-                    self.onUpdate?(weather)
-                    self.fetching = false
+            self.queue.async {
+                let needAQI = self.aqiText == nil || Date().timeIntervalSince(self.aqiAt ?? .distantPast) > Self.aqiInterval
+                guard needAQI else {
+                    weather["aqi"] = self.aqiText ?? "?"
+                    self.store(weather)
+                    return
+                }
+                self.fetchAQI(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude) { aqi in
+                    self.queue.async {
+                        if let aqi { self.aqiText = aqi; self.aqiAt = Date() }
+                        weather["aqi"] = self.aqiText ?? "?"
+                        self.store(weather)
+                    }
                 }
             }
         }.resume()
+    }
+
+    /// 失败至少重试一次，仍失败则本周期标记失败（推送时显示"?"）。
+    private func scheduleRetry(loc: CLLocation, attempt: Int) {
+        queue.async {
+            guard self.onUpdate != nil else { self.fetching = false; return }
+            guard attempt < 2 else {
+                self.fetching = false
+                return
+            }
+            self.queue.asyncAfter(deadline: .now() + 0.8) {
+                guard self.onUpdate != nil else { self.fetching = false; return }
+                self.requestWeather(loc: loc, attempt: attempt + 1)
+            }
+        }
+    }
+
+    private func store(_ weather: [String: Any]) {
+        latest = weather
+        latestAt = Date()
+        Self.saveCache(weather)
+        fetching = false
+        onUpdate?(weather)
     }
 
     private static func loadCache() -> [String: Any]? {
@@ -1440,11 +1520,7 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private static func saveCache(_ weather: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: weather) else { return }
         UserDefaults.standard.set(data, forKey: cacheKey)
-    }
-
-    /// 请求失败：不解锁伪造数据。有缓存就继续用缓存，没有就保持静默。
-    private func finishRefresh() {
-        queue.async { self.fetching = false }
+        UserDefaults.standard.set(Date(), forKey: cacheKey + "At")
     }
 
     private func fetchAQI(latitude: Double, longitude: Double, completion: @escaping (String?) -> Void) {
