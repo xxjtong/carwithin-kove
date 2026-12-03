@@ -490,15 +490,35 @@ KoveOutput
 
 | 项目 | 状态 |
 |---|---|
-| 自动切页命令 | 未发现；实测手动 ESC |
-| 触摸回传 | 固件有 `sendTouchEvent`/`configMirror` 痕迹；EY 链路未观察到触摸包 |
-| 音频 | 未发现 AUDIO 帧；车机无喇叭 |
-| JPEG 模式 | App 定义 func 0x07，bitRate 420/422 时可能启用；未实测 |
-| checksum 校验 | 实测 0 可通过；完整算法未在车机侧验证 |
-| BLE 控制/授权 | `configMirror` 授权逻辑未抓取；BLE 特征值/命令待补 |
-| 多客户端 | 实测单客户端；是否固件限制待确认 |
-| 不同固件 | `ver` 字段可能变化；未做多版本对比 |
-| 11112/11115 | App 定义存在，车机未开放/用途待确认 |
+| 自动切页命令 | 未发现；实测手动 ESC（App 侧也无切页指令，见 §11） |
+| 触摸回传 | **App 侧根本不上报触摸**：无 touch 类 JSON、无对应 func；固件的 `sendTouchEvent` 痕迹未在应用层使用 |
+| 音频 | 未发现 AUDIO 帧；车机无喇叭（`Func.AUDIO_DATA=1` 仅为协议占位） |
+| JPEG 模式 | **确认是应用侧正式能力**：`Func.JPEG=7` + `ScreenRecorder`/MediaProjection 抓屏 + `zipRate` 质量参数；未在车机实测（见 §11） |
+| checksum | **算法已定位**：手机端按 4 字节小端整型累加后折叠高 16 位（RFC1071 风格），见 §11；实测填 0 也能通过，说明车机未强校验 |
+| BLE 控制/授权 | 服务 `0000aaa0-…`、特征 `aaa1–aaa9`；应用侧只有 `aaa7/aaa8` 读写日志，**没有 `configMirror` 这个字符串**——该名称来自固件符号，不是 App 协议名 |
+| 多客户端 | 实测单客户端；App 侧无相关逻辑，应为固件限制 |
+| 不同固件 | `ver` 字段可能变化；App 未做版本分支，未做多版本对比 |
+| 11112/11115 | App 内定义，车机未开放；投屏不依赖 |
+
+---
+
+## 10.1 手机端 App 交叉验证（com.kove.motor 1.1.7 / versionCode 10027）
+
+对官方 App 的 dex 做静态核对（`dexdump`，未运行），用于回答 §10 里"App 定义但未实测"的几项。
+
+| 结论 | 证据 |
+|---|---|
+| Func 枚举与线上数值一致 | `Parser$Func.<clinit>`：`VIDEO_DATA=0`、`AUDIO_DATA=1`、`WIFI_SSID=2`、`WIFI_PASSWORD=3`、`MIRROR_START=4`、`MIRROR_STOP=5`、`WIDTH_HEIGHT=6`、`JPEG=7`、`ACK=8`、`NOT_DEFINE=9` |
+| 车机心跳 `0x0F` 被当作 ACK | `Parser.parseFunc` 里有 `const/16 15` → `ACK` 的映射；即 App 侧枚举值是 8，但线上用 15，与实测一致 |
+| **checksum 算法** | `com.eryanet.ite.recorder.ChecksumUtils.calculateChecksum16Fast(byte[]) → short`：按小端把每 4 字节拼成 64 位累加，尾部不足 4 字节逐字节累加，再 `(sum & 0xFFFF) + (sum >> 16)`，若仍 > 0xFFFF 减 0x10000。即 16 位一行和（RFC1071 风格），**不是 CRC**（类里另有 `CRC16_TABLE`，供录音/其它协议用） |
+| JPEG 是正式能力 | `MirrorUtil` 字段含 `portraitWidth/Height`、`landscapeWidth/Height`、`frameRate`、`bitRate`、`zipRate`（压缩质量）；配合 `recorder/ScreenRecorder`（MediaProjection）+ `jpeg420To422` / `jpeg420To444` 转换。低带宽或兼容场景走 `0x07 JPEG` |
+| 无触摸通道 | 全库无 touch 类 JSON、无 touch 相关 func；只有 Android 本地 `onTouchEvent`。**EY 链路做不了触控回传**，与实测一致 |
+| BLE 只做配网/信息 | `BlueService` 持有 GATT 回调，UUID 常量 `0000aaa0…`–`0000aaa9…`；日志里只有 `aaa7/aaa8` 的读写。无 `configMirror` 字符串 |
+| 能力协商 | App 会发 `{"fun":"funSwitch","data":["ota"]}`、`{"fun":"funSwitch","data":["skin"]}`，用于声明/开启对应能力 |
+| 屏幕参数来源 | `MIRROR_START` 里填的是**手机屏幕**尺寸（抓包 1179×2556），编码尺寸仍以车机 `OK` 回参为准 |
+
+> 复现：`dexdump -d classes5.dex | awk '/Class descriptor.*ChecksumUtils/{p=1} p'`，
+> APK 为 `com.kove.motor` 1.1.7（本仓库不提供该 APK）。
 
 ---
 
@@ -549,6 +569,7 @@ python3 工具/kove_sender.py --host 192.168.13.1 \
 
 | 日期 | 版本 | 变更 |
 |---|---|---|
+| 2026-12-03 | v1.1 | 补 §10.1：官方 App 1.1.7 静态核对——checksum 算法、Func 枚举、JPEG 能力、无触摸通道、BLE UUID |
 | 2026-11-27 | v1.0 | 首版：基于凯越 App 反编译、iPhone pcap、Mac 发送端实测整理 |
 
 ---
