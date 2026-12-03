@@ -15,6 +15,7 @@
   仪表主界面展示温度/天气/湿度/风/气压/能见度/AQI/海拔与当日高低温，不受影响。
 - 删除随之失效的 `forecastList(daily:)`、`twcText(_:)`、`weekday(_:)` 与兜底报文中的预报字段。
 - Android 侧沿用原报文，本次不改。
+- **验证状态更新**：iOS 与 Android 均已在 800X 实车出画（Android 画面源为 CarWith/Car+ 的 CarLife）。
 
 ### 构建与产物（iOS / Android）
 

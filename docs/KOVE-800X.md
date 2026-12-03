@@ -147,8 +147,8 @@ Android 的编码画布默认 592×770（可在输出设置改为 592×800 并�
 - 车机物理按键走**经典蓝牙 HFP**（接听/挂断），App 拿不到原始按键，无法映射到 CarPlay；
 - CarPlay 本地显示使用 iOS 私有接口，**无法上架 App Store**；
 - 本项目基于 AGPL-3.0 的 CarWithin，分发需遵守 AGPL；
-- Android 侧尚未接 800X 实车验证（协议/编码已在真机 + 假车机验证），且手机需有兼容的
-  CarLife 车联组件（CarWith/Car+）才能产生画面源。
+- Android 侧**已在 800X 实车出画**（画面源为 CarWith/Car+ 的 CarLife）；长时间运行、其他手机型号
+  与固件批次仍待验证，且手机需有兼容的 CarLife 车联组件才能产生画面源。
 
 ---
 
