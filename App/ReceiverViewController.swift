@@ -290,9 +290,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let koveSafeHeightField = UITextField()
     private let koveSafePreset = ChoiceMenu(items: ["完整 800", "770", "自定义"])
     private let koveWeatherSwitch = UISwitch()
-    private let koveMirrorPort = ChoiceMenu(items: ["11113", "11112"])
-    private let koveMirrorAutoField = UITextField()
-    private let koveMirrorPreField = UITextField()
     private let koveAutoStartSwitch = UISwitch()
     private let koveAutoStopSwitch = UISwitch()
     private let koveWarningLabel = UILabel()
@@ -1411,9 +1408,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             config.koveCanvasHeight = size.1
             config.koveSafeHeight = koveSafeHeightValue()
             config.koveWeatherEnabled = koveWeatherSwitch.isOn
-            config.koveMirrorProbePort = koveMirrorPort.selectedSegmentIndex == 1 ? 11112 : 11113
-            config.koveMirrorAutoType = (koveMirrorAutoField.text ?? "").trimmingCharacters(in: .whitespaces)
-            config.koveMirrorPreType = (koveMirrorPreField.text ?? "").trimmingCharacters(in: .whitespaces)
         }
         config.widthPhysicalMM = plan.iconWidthMM
         config.viewArea = DisplayViewArea.load(output: outputMode.rawValue)
@@ -3549,16 +3543,6 @@ extension ReceiverViewController {
         koveWeatherSwitch.addTarget(self, action: #selector(koveWeatherChanged), for: .valueChanged)
         koveAutoStartSwitch.addTarget(self, action: #selector(koveAutoStartChanged), for: .valueChanged)
         koveAutoStopSwitch.addTarget(self, action: #selector(koveAutoStopChanged), for: .valueChanged)
-        koveMirrorPort.selectedSegmentIndex = (defaults.object(forKey: "koveMirrorPort") as? Int == 11112) ? 1 : 0
-        koveMirrorAutoField.text = defaults.string(forKey: "koveMirrorAutoType") ?? ""
-        koveMirrorAutoField.placeholder = CWL("留空关闭")
-        koveMirrorAutoField.keyboardType = .numberPad
-        koveMirrorPort.addTarget(self, action: #selector(koveSettingsChanged), for: .valueChanged)
-        koveMirrorAutoField.addTarget(self, action: #selector(koveSettingsChanged), for: .editingDidEnd)
-        koveMirrorPreField.text = defaults.string(forKey: "koveMirrorPreType") ?? ""
-        koveMirrorPreField.placeholder = CWL("留空关闭")
-        koveMirrorPreField.keyboardType = .numberPad
-        koveMirrorPreField.addTarget(self, action: #selector(koveSettingsChanged), for: .editingDidEnd)
         koveWarningLabel.font = .preferredFont(forTextStyle: .footnote)
         koveWarningLabel.textColor = .systemOrange
         koveWarningLabel.numberOfLines = 0
@@ -3614,9 +3598,6 @@ extension ReceiverViewController {
         defaults.set(koveWeatherSwitch.isOn, forKey: "koveWeatherEnabled")
         defaults.set(koveAutoStartSwitch.isOn, forKey: "koveAutoStart")
         defaults.set(koveAutoStopSwitch.isOn, forKey: "koveAutoStop")
-        defaults.set(koveMirrorPort.selectedSegmentIndex == 1 ? 11112 : 11113, forKey: "koveMirrorPort")
-        defaults.set((koveMirrorAutoField.text ?? "").trimmingCharacters(in: .whitespaces), forKey: "koveMirrorAutoType")
-        defaults.set((koveMirrorPreField.text ?? "").trimmingCharacters(in: .whitespaces), forKey: "koveMirrorPreType")
         updateKoveWarning()
         if running {
             statusLabel.text = CWL("凯越输出设置已保存；重启 CarPlay 后生效。")
@@ -3740,16 +3721,6 @@ extension ReceiverViewController {
                 .control(CWL("连接车机 Wi-Fi 自动启动"), koveAutoStartSwitch),
                 .control(CWL("断开后自动停止"), koveAutoStopSwitch)
             ]),
-            SettingsSection(CWL("切页测试（实验）"), footer: CWL("验证车机是否存在“自动进镜像页”指令：连上车机后点按钮，观察仪表是否自动跳页。三条都不跳说明 ESC 属仪表本地交互。11112 是 App 内另一条 TCP 通道，仅作对照。"), [
-                .action(CWL("发送 mirror type=1"), icon: ("arrow.right.to.line", .systemIndigo)) { [unowned self] in self.probeKoveMirror("1") },
-                .action(CWL("发送 mirror type=2"), icon: ("arrow.right.to.line", .systemIndigo)) { [unowned self] in self.probeKoveMirror("2") },
-                .action(CWL("发送 mirror type=3"), icon: ("arrow.right.to.line", .systemIndigo)) { [unowned self] in self.probeKoveMirror("3") },
-                .action(CWL("发送 mirror type=0（停止镜像）"), icon: ("stop.circle", .systemRed)) { [unowned self] in self.probeKoveMirror("0") },
-                .action(CWL("一键扫描（约 20 秒）"), icon: ("wand.and.stars", .systemPurple)) { [unowned self] in self.scanKoveMirror() },
-                .control(CWL("探测端口"), koveMirrorPort),
-                .field(CWL("连接后自动发送 type"), koveMirrorAutoField, placeholder: CWL("留空关闭")),
-                .field(CWL("推流前先发 type"), koveMirrorPreField, placeholder: CWL("留空关闭"))
-            ]),
             SettingsSection(CWL("工具"), [
                 .page(CWL("查看日志"), icon: ("doc.text.magnifyingglass", .systemBlue)) { [unowned self] in self.logPage() },
                 .action(CWL("导出日志"), icon: ("square.and.arrow.up", .systemTeal)) { [unowned self] in self.exportLog() },
@@ -3757,23 +3728,6 @@ extension ReceiverViewController {
                 .action(CWL("恢复默认"), icon: ("arrow.counterclockwise", .systemOrange), destructive: true) { [unowned self] in self.restoreKoveDefaults() }
             ])
         ]
-    }
-    private func probeKoveMirror(_ type: String) {
-        guard running, outputMode == .kove else {
-            alert(CWL("请先启动凯越输出"), CWL("切页测试需要车机已连接。启动 CarPlay 后再试。"))
-            return
-        }
-        let port: UInt16 = koveMirrorPort.selectedSegmentIndex == 1 ? 11112 : 11113
-        receiver.probeKoveMirror(type: type, port: port)
-        statusLabel.text = CWL("已发送切页测试命令，请观察仪表是否自动跳页（详情见日志）。")
-    }
-    private func scanKoveMirror() {
-        guard running, outputMode == .kove else {
-            alert(CWL("请先启动凯越输出"), CWL("扫描需要车机已连接。启动 CarPlay 后再试。"))
-            return
-        }
-        receiver.scanKoveMirror()
-        statusLabel.text = CWL("开始扫描切页指令，请盯着仪表；跳页时记下日志里的序号。")
     }
     private func showKoveTestPattern() {
         guard running, outputMode == .kove else { alert(CWL("请先启动凯越输出"), CWL("测试图需要车机已连接并收到 OK 参数。")); return }
