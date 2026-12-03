@@ -1342,9 +1342,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     // 推送节奏：每 10 秒一帧；推送前 1.5 秒预取，保证发出去的是"本周期刚取到的"
     private static let pushInterval: TimeInterval = 10
     private static let prefetchLead: TimeInterval = 1.5
-    // 固定 10 秒刷新一次（与推送同节奏）。Open-Meteo 免费额度 1 万/天，
-    // 8640 次/天 + AQI 288 次/天仍在额度内。
-    private static let refreshInterval: TimeInterval = 10
+    // 天气查询 60 秒一次（温度是分钟级变量），推送仍为 10 秒一次：
+    // 每个 10 秒周期都发最新海拔 + 上次成功查到的天气。
+    private static let refreshInterval: TimeInterval = 60
     private static let aqiInterval: TimeInterval = 300
     private static let cacheKey = "koveWeatherCache"
 
