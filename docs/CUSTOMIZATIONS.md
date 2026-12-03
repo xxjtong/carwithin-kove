@@ -3,7 +3,7 @@
 > 上游：<https://github.com/xmz28/CarWithin>  
 > 本仓库：<https://github.com/xxjtong/carwithin-kove>（公开分支，AGPL-3.0-only）  
 > 基线：本仓库首个提交 `ea7103d`（上游 iOS 版快照）  
-> 当前：iOS `1.0.7.4`（已合并上游 `v1.0.7`）；Android 移植见 `docs/kove/android-port.md`
+> 当前：iOS `1.0.9.1`（已合并上游 `v1.0.9`）；Android 仍为 `1.0.7-kove9`（上游 Android 1.0.9 待合并，见 `docs/kove/android-port.md`）
 
 本文档把本仓库相对上游 iOS 版的**全部定制**整理成可审计清单。
 
@@ -76,6 +76,7 @@ Android 侧不适用 CarPlay 虚拟显示、CarPlay 夜间模式与静态 592×8
 | iOS | 「凯越 800X 硬汉」移到「凯越」分组第一位，减少选错 | 1.0.7.2 |
 | iOS | 天气图标改用官方 TWC 码并补齐 forecastList/aqi/visibility/pressure | 1.0.7.3 |
 | iOS | 天气去掉 7 天 forecastList，只推当前位置实时天气 | 1.0.7.4 |
+| iOS | 合并上游 v1.0.9；`.kove` 持久化值 12→100；EY 输出类改名 `KoveEYOutput` | 1.0.9.1 |
 | iOS | 自动启停：192.168.13.x + 11113 探测；断线立即重试 | 1.0.5.17 / .18 |
 | iOS | 天气 10 秒下发；11113 断线自动重连 | 1.0.5.14 |
 | Android | EY 握手对齐真机：先 MIRROR_START 等 OK、心跳、30 帧补 WIDTH_HEIGHT | kove |
@@ -171,8 +172,8 @@ var koveWeatherEnabled = true
 
 ### 3.5 `App/Info.plist`
 
-- `CFBundleShortVersionString`：`1.0.7.4`
-- `CFBundleVersion`：`23`
+- `CFBundleShortVersionString`：`1.0.9.1`
+- `CFBundleVersion`：`27`
 - 定位权限说明加入“读取 Wi-Fi 名称、海拔和本地天气”。
 
 ### 3.6 `.github/workflows/build.yml` / `android.yml`
@@ -271,6 +272,7 @@ var koveWeatherEnabled = true
 
 | 版本 | 内容 |
 |---|---|
+| 1.0.9.1 | 基线升级到上游 1.0.9；上游已收编我们的 EY 实现（`.kove800XHard`），本分支仍用 `.kove`（rawValue 100） |
 | 1.0.7.4 | 天气只推当前位置实时天气，去掉 7 天 forecastList |
 | 1.0.7.3 | 天气按官方 TWC 图标码映射，补齐 forecastList/aqi/visibility/pressure |
 | 1.0.7.2 | 凯越输出入口移到「凯越」分组首位 |

@@ -138,8 +138,8 @@ git tag -a v1.0.7.1 -m "merged upstream v1.0.7" && git push origin v1.0.7.1
 | Android debug（CI） | `CarWithin-Android-<安卓版本>-debug.apk` | `dist/android/` | `android-artifacts` 分支根目录 |
 | Android release（本地） | `CarWithin-Android-<安卓版本>.apk` | `dist/android/` | 仅本机，不入库 |
 
-- `<iOS版本>` 形如 `1.0.7.3`（四段），`<安卓版本>` 形如 `1.0.7-kove9`。
-- 示例：`CarWithin-1.0.7.3-unsigned.ipa`、`CarWithin-Android-1.0.7-kove9-debug.apk`。
+- `<iOS版本>` 形如 `1.0.9.1`（四段，跟随上游主版本 + 本分支补丁号），`<安卓版本>` 形如 `1.0.7-kove9`。
+- 示例：`CarWithin-1.0.9.1-unsigned.ipa`、`CarWithin-Android-1.0.7-kove9-debug.apk`。
 - `dist/` 已进 `.gitignore`，仓库不存二进制；历史版本查两个 `*-artifacts` 分支。
 - 分支根目录保持平铺单文件（不带子目录），这样才能 `git show origin/<分支>:<文件名>` 直接取。
 - `identity` 表示已注入 `certificate.p7b` / `leaf.cer` / `private.x963`，**代码仍未签名**，装之前仍要用 Sideloadly 签名。
@@ -155,11 +155,11 @@ gh run list --workflow=build.yml -R "$REPO" --limit 3
 gh run watch <run-id> -R "$REPO" --exit-status --interval 15
 
 # 下载产物（artifact 名带版本号，先看一眼最新版）
-gh run download <run-id> -R "$REPO" -n CarWithin-1.0.7.3-unsigned -D dist/ios
+gh run download <run-id> -R "$REPO" -n CarWithin-1.0.9.1-unsigned -D dist/ios
 
 # 或直接从 artifacts 分支取（文件名同 CI 产物）
 git fetch origin artifacts
-VER=1.0.7.3
+VER=1.0.9.1
 git show "origin/artifacts:CarWithin-${VER}-unsigned.ipa" > "dist/ios/CarWithin-${VER}-unsigned.ipa"
 ```
 
@@ -175,7 +175,7 @@ gh run view <run-id> -R "$REPO" --job=<job-id> --log | grep -nE "error:|warning:
 ### 产物校验
 
 ```bash
-VER=1.0.7.3
+VER=1.0.9.1
 unzip -q "dist/ios/CarWithin-${VER}-unsigned.ipa" -d /tmp/ipa/root
 APP=/tmp/ipa/root/Payload/TDSCarKit.app
 /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" \
@@ -201,7 +201,7 @@ CI 产物**不含**配件认证文件。需要从官方 IPA 或上一版已安�
 - `private.x963`
 
 ```bash
-VER=1.0.7.3
+VER=1.0.9.1
 unzip -q "dist/ios/CarWithin-${VER}-unsigned.ipa" -d /tmp/ipa/root2
 APP=/tmp/ipa/root2/Payload/TDSCarKit.app
 cp identity/certificate.p7b identity/leaf.cer identity/private.x963 "$APP/"
@@ -225,7 +225,7 @@ openssl x509 -inform DER -in identity/leaf.cer -noout -subject -dates
 ### 6.1 图形界面（推荐，需要人工点一次）
 
 ```bash
-open -a /Applications/Sideloadly.app "dist/ios/CarWithin-1.0.7.3-identity.ipa"
+open -a /Applications/Sideloadly.app "dist/ios/CarWithin-1.0.9.1-identity.ipa"
 ```
 
 在窗口里确认设备与 Apple ID，点 **Start**。日志出现 `Installing: 100% InstallComplete`、`Processing succeeded` 即完成。
@@ -242,7 +242,7 @@ Sideloadly 是单实例应用，支持无界面入队：
 
 ```bash
 DB="$HOME/Library/Application Support/sideloadly/installations.db"
-IPA="dist/ios/CarWithin-1.0.7.3-identity.ipa"
+IPA="dist/ios/CarWithin-1.0.9.1-identity.ipa"
 MD5=$(md5 -q "$IPA"); SIZE=$(stat -f%z "$IPA")
 cp "$IPA" "$HOME/Library/Caches/sideloadly/$MD5.ipa"
 
@@ -405,7 +405,7 @@ REPO=xxjtong/carwithin-kove
 # 构建
 gh workflow run build.yml -R "$REPO" --ref main
 gh run watch <id> -R "$REPO" --exit-status
-gh run download <id> -R "$REPO" -n CarWithin-1.0.7.3-unsigned -D dist/ios
+gh run download <id> -R "$REPO" -n CarWithin-1.0.9.1-unsigned -D dist/ios
 
 # 校验
 plutil -lint App/Info.plist

@@ -19,6 +19,7 @@
 
 | 版本 | 内容 |
 |---|---|
+| [1.0.9.1](releases/1.0.9.1.md) | **基线升级到上游 v1.0.9**：合并 44 个上游提交，保留 EY 定制；`.kove` 值改 100，升级后需重选输出（2026-12-03） |
 | [1.0.7.4](releases/1.0.7.4.md) | 天气改为只推当前位置实时天气 + 海拔，不再下发 7 天 `forecastList`（2026-12-03） |
 
 ## 定制实现
@@ -56,7 +57,7 @@
 
 ## 维护约定
 
-1. **版本号**：iOS `1.0.7.x`（`CFBundleShortVersionString` / `CFBundleVersion` 同步 +1）；Android `1.0.7-koveN`（`versionCode` +1）。
+1. **版本号**：iOS 跟随上游主版本（当前 `1.0.9.1`，即上游 1.0.9 + 本分支补丁号）；`CFBundleVersion` 同步 +1；Android `1.0.7-koveN`（`versionCode` +1）。
 2. 每次改代码：更新对应文档（使用/实现/协议），并在 [../CHANGELOG.md](../CHANGELOG.md) 增加一条；
    涉及用户可见行为变化的版本，另写 `releases/<版本>.md`（照 1.0.7.4 的结构：为什么改、改动清单、行为对比、验证、回滚）。
 3. 构建、签名、安装的命令统一写在 [TOOLING.md](TOOLING.md)，其他文档只引用，不重复维护。

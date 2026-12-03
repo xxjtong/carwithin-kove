@@ -1,5 +1,7 @@
 # CarWithin
 
+> **本仓库是凯越 800X 硬汉（EY）适配的 fork**：在上游 [CarWithin](https://github.com/xmz28/CarWithin) 基础上增加 592×800 竖屏 EY 输出、天气/海拔下发与连车机热点自动启停。定制清单见 [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md)，实车手册见 [docs/KOVE-800X.md](docs/KOVE-800X.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+
 [English](README.en.md) · **简体中文**
 
 [![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#下载与安装) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#快速开始) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.9)
