@@ -41,6 +41,9 @@ struct ReceiverConfiguration {
     var koveCanvasHeight = 800
     var koveSafeHeight = 770
     var koveWeatherEnabled = true
+    var koveMirrorProbePort = 11113
+    var koveMirrorAutoType = ""
+
     var cfmotoAddress: String?
     var cfmotoProfile: CfmotoProfile?
     var motorcycleProfile: MotorcycleProfile?

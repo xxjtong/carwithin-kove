@@ -196,6 +196,7 @@ final class NativeReceiver {
                 self.kove.start(targetAddress: "192.168.13.1",
                                 width: configuration.koveCanvasWidth,
                                 height: configuration.koveCanvasHeight,
+                                autoMirrorType: configuration.koveMirrorAutoType,
                                 onLog: { [weak self] in self?.log($0) },
                                 requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "凯越解码恢复") })
                 if configuration.koveWeatherEnabled {
@@ -425,6 +426,11 @@ final class NativeReceiver {
     }
     func showKoveTestPattern() {
         queue.async { [weak self] in self?.kove.showTestPattern() }
+    }
+
+    /// 切页测试：向车机发 {"fun":"mirror","type":…}，用于验证是否存在“自动进镜像页”指令。
+    func probeKoveMirror(type: String, port: UInt16) {
+        queue.async { [weak self] in self?.kove.probeMirror(type: type, port: port) }
     }
 
     private func stopOnQueue() {
@@ -683,13 +689,17 @@ final class KoveOutput {
     private var canvasHeight = 800
     private var testUntil: DispatchTime?
     private var testTimer: DispatchSourceTimer?
+    private var autoMirrorType = ""
+    private var autoMirrorSent = false
 
-    func start(targetAddress: String, width: Int = 592, height: Int = 800,
+    func start(targetAddress: String, width: Int = 592, height: Int = 800, autoMirrorType: String = "",
                onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
             self.stopLocked(notify: false)
             self.target = targetAddress
+            self.autoMirrorType = autoMirrorType.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.autoMirrorSent = false
             self.canvasWidth = max(320, width & ~1)
             self.canvasHeight = max(320, height & ~1)
             self.onLog = onLog
@@ -913,6 +923,82 @@ final class KoveOutput {
         }
     }
 
+    // MARK: 切页测试（是否存在“自动进镜像页”指令）
+
+    func probeMirror(type: String, port: UInt16) {
+        queue.async { [weak self] in self?.probeMirrorLocked(type: type, port: port) }
+    }
+
+    private func probeMirrorLocked(type: String, port: UInt16) {
+        let json: [String: Any] = ["fun": "mirror", "type": type]
+        if port == 11113, controlReady, control != nil {
+            log("凯越：切页测试 mirror type=\(type) → 11113（复用控制通道）")
+            sendEY(json)
+            return
+        }
+        guard let p = NWEndpoint.Port(rawValue: port) else { return }
+        log("凯越：切页测试 mirror type=\(type) → \(port)（临时连接）")
+        guard !target.isEmpty else { return }
+        let c = NWConnection(host: NWEndpoint.Host(target), port: p, using: .tcp)
+        c.stateUpdateHandler = { [weak self, weak c] state in
+            guard let self, let c else { return }
+            switch state {
+            case .ready:
+                self.log("凯越：切页测试 \(port) 已连接")
+                if port != 11113 { self.sendEY(["fun": "activate", "type": "1"], on: c) }
+                self.sendEY(json, on: c)
+                self.receiveProbe(c, port: port)
+            case .failed(let error):
+                self.log("凯越：切页测试 \(port) 连接失败 \(error.localizedDescription)")
+            default:
+                break
+            }
+        }
+        c.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + 6) { [weak c] in c?.cancel() }
+    }
+
+    private func receiveProbe(_ c: NWConnection, port: UInt16) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak c] data, _, isComplete, error in
+            guard let self, let c else { return }
+            if let data, !data.isEmpty {
+                if data.count >= 10, data[0] == 0x45, data[1] == 0x59 {
+                    let jsonLength = Int(self.u32be(data, 2))
+                    if jsonLength > 0, data.count >= 10 + jsonLength {
+                        let json = data.subdata(in: 10 ..< 10 + jsonLength)
+                        if let text = String(data: json, encoding: .utf8) {
+                            self.log("凯越：切页测试回包 \(String(text.prefix(200)))")
+                        }
+                    } else {
+                        self.log("凯越：切页测试回包 \(data.count) 字节，头部 EY 但长度 \(jsonLength)")
+                    }
+                } else if let text = String(data: data, encoding: .utf8), !text.isEmpty {
+                    self.log("凯越：切页测试原始回包 \(String(text.prefix(120)))")
+                } else {
+                    self.log("凯越：切页测试回包 \(data.count) 字节（非 JSON）")
+                }
+            }
+            if let error {
+                self.log("凯越：切页测试 \(port) 读取结束 \(error.localizedDescription)")
+                return
+            }
+            if !isComplete { self.receiveProbe(c, port: port) }
+        }
+    }
+
+    private func sendEY(_ object: [String: Any], on connection: NWConnection) {
+        guard let json = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+        var frame = Data("EY".utf8)
+        var jsonLength = UInt32(json.count).bigEndian
+        var binaryLength = UInt32(0).bigEndian
+        frame.append(Data(bytes: &jsonLength, count: 4))
+        frame.append(Data(bytes: &binaryLength, count: 4))
+        frame.append(json)
+        connection.send(content: frame, completion: .contentProcessed { [weak self] error in
+            if let error { self?.log("凯越：切页测试发送失败 \(error.localizedDescription)") }
+        })
+    }
+
     func stop() {
         queue.async { [weak self] in self?.stopLocked(notify: true) }
     }
@@ -929,6 +1015,7 @@ final class KoveOutput {
         videoBuffer.removeAll(keepingCapacity: false)
         testTimer?.cancel(); testTimer = nil
         testUntil = nil
+        autoMirrorSent = false
         if notify { log("凯越：已停止") }
     }
 
@@ -1126,6 +1213,11 @@ final class KoveOutput {
         startedAt = DispatchTime.now()
         log("凯越：车机 OK \(width)×\(height) @\(fps)fps \(bitrate)kbps，开始推流")
         requestKeyframe?()
+        if !autoMirrorType.isEmpty, !autoMirrorSent {
+            autoMirrorSent = true
+            log("凯越：按设置自动发送 mirror type=\(autoMirrorType)")
+            probeMirrorLocked(type: autoMirrorType, port: 11113)
+        }
     }
 
     private func logHeartbeat(_ payload: Data) {
