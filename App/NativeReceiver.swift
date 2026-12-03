@@ -1334,6 +1334,34 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         return ["date": df.string(from: date), "time": tf.string(from: date), "week": wf.string(from: date)]
     }
 
+    private static func twcCode(_ wmo: Int, isDay: Bool) -> Int {
+        switch wmo {
+        case 0: return isDay ? 32 : 31
+        case 1: return isDay ? 34 : 33
+        case 2: return isDay ? 30 : 29
+        case 3: return 26
+        case 45, 48: return 20
+        case 51, 53, 55: return 9
+        case 56, 57: return 8
+        case 61: return 11
+        case 63: return 12
+        case 65: return 40
+        case 66, 67: return 10
+        case 71: return 14
+        case 73: return 16
+        case 75: return 42
+        case 77: return 13
+        case 80: return 39
+        case 81: return 12
+        case 82: return 40
+        case 85: return 41
+        case 86: return 42
+        case 95: return 4
+        case 96, 99: return 35
+        default: return 44
+        }
+    }
+
     private static func weatherText(_ code: Int) -> String {
         switch code {
         case 0: return "晴"
