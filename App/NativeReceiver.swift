@@ -408,11 +408,6 @@ final class NativeReceiver {
         log(message); stopOnQueue()
         DispatchQueue.main.async { [weak self] in self?.onFailure?() }
     }
-    /// 输出停止：保留定位与刷新（缓存继续更新），只把回调换成空实现。
-    func detach() {
-        onUpdate = { _ in }
-    }
-
     func stop() { queue.async { [weak self] in self?.stopOnQueue() } }
     private var activeMedia: CarPlayMediaSession? { sessions.values.first(where: { $0.media != nil })?.media }
     /// All fingers currently held by `source` (normalized 0…1); an empty list releases them.
@@ -1396,6 +1391,11 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         t.setEventHandler { [weak self] in self?.tick() }
         t.resume()
         timer = t
+    }
+
+    /// 输出停止：保留定位与刷新（缓存继续更新），只把回调换成空实现。
+    func detach() {
+        onUpdate = { _ in }
     }
 
     func stop() {
