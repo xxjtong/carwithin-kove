@@ -254,7 +254,8 @@ final class NativeReceiver {
                                 onLog: { [weak self] in self?.log($0) },
                                 requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "凯越解码恢复") })
                 if configuration.koveWeatherEnabled {
-                    self.koveWeather.start { [weak self] data in self?.kove.updateWeather(data) }
+                    self.koveWeather.start(onUpdate: { [weak self] data in self?.kove.updateWeather(data) },
+                                           onLog: { [weak self] in self?.log($0) })
                 }
             }
             if let target = configuration.ninebotAddress {
@@ -1333,12 +1334,18 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private var timer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "CarWithin.kove.weather")
     private var location: CLLocation?
+    private var altitude: Double?
     private var onUpdate: (([String: Any]) -> Void)?
+    private var onLog: ((String) -> Void)?
     private var fetching = false
+    private let pathMonitor = NWPathMonitor()
 
     // 推送节奏：每 10 秒一帧；推送前 1.5 秒预取，保证发出去的是"本周期刚取到的"
     private static let pushInterval: TimeInterval = 10
     private static let prefetchLead: TimeInterval = 1.5
+    // 温度的预取间隔：温度是分钟级变化的量，10 秒重拉没有意义，还会打满免费额度。
+    // 海拔则每帧实时取（GPS 每秒都在更新）。
+    private static let refreshInterval: TimeInterval = 30
     private static let aqiInterval: TimeInterval = 300
     private static let cacheKey = "koveWeatherCache"
 
@@ -1350,8 +1357,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private var aqiText: String?
     private var aqiAt: Date?
 
-    func start(onUpdate: @escaping ([String: Any]) -> Void) {
+    func start(onUpdate: @escaping ([String: Any]) -> Void, onLog: ((String) -> Void)? = nil) {
         self.onUpdate = onUpdate
+        self.onLog = onLog
         // 先用上次成功的真实天气（车机热点没有外网，首帧请求经常失败）
         if latest == nil {
             latest = Self.loadCache()
@@ -1365,6 +1373,13 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             m.startUpdatingLocation()
             self.manager = m
         }
+        // 网络一旦可用（回到家 Wi-Fi / 蜂窝恢复）立刻补取一次，而不是等下一个周期
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            guard let self, path.status == .satisfied else { return }
+            self.queue.async { self.prefetch(force: true) }
+        }
+        pathMonitor.start(queue: queue)
+
         queue.async { self.prefetch(force: true) }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 1)
@@ -1375,7 +1390,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
 
     func stop() {
         timer?.cancel(); timer = nil
+        pathMonitor.cancel()
         onUpdate = nil
+        onLog = nil
         DispatchQueue.main.async {
             self.manager?.stopUpdatingLocation()
             self.manager = nil
@@ -1393,7 +1410,12 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
         queue.async {
-            let moved = self.location.map { $0.distance(from: loc) > 500 } ?? true
+            // 海拔对垂直精度敏感：骑行中 GPS 的垂直误差可达几十米，抖动明显。
+            // 只在垂直精度可用时采纳，否则沿用上次值。
+            if loc.verticalAccuracy > 0, loc.verticalAccuracy <= 30 {
+                self.altitude = loc.altitude
+            }
+            let moved = self.location.map { $0.distance(from: loc) > 2000 } ?? true
             self.location = loc
             if moved { self.prefetch(force: true) }
         }
@@ -1419,7 +1441,7 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private func push(at now: Date) {
         guard let onUpdate else { return }
         var data = latest ?? [:]
-        if let loc = location { data["altitude"] = String(Int(loc.altitude.rounded())) }
+        if let alt = altitude ?? location?.altitude { data["altitude"] = String(Int(alt.rounded())) }
         // 只有"从来没取到过"才省略字段（避免车机把空值当 0）。
         // 取不到新数据时继续重发最后一次成功的真实值：温度本身十几分钟才变，
         // v1.0.7.x 一直是这个行为，实车表现为正常；此前加的 25 秒过期判定反而
@@ -1435,7 +1457,7 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
 
     private func prefetch(force: Bool) {
         guard onUpdate != nil, let loc = location, !fetching else { return }
-        if !force, Date().timeIntervalSince(lastFetchStart) < Self.pushInterval - 2 { return }
+        if !force, Date().timeIntervalSince(lastFetchStart) < Self.refreshInterval { return }
         fetching = true
         lastFetchStart = Date()
         requestWeather(loc: loc, attempt: 1)
@@ -1489,6 +1511,10 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             guard self.onUpdate != nil else { self.fetching = false; return }
             guard attempt < 2 else {
                 self.fetching = false
+                let last = self.latest?["currentTemp"] as? String
+                self.onLog?(last == nil
+                    ? "天气：取数失败（无历史值，本次只发海拔与未知图标）"
+                    : "天气：取数失败，继续重发上次成功值 \(last!)℃")
                 return
             }
             self.queue.asyncAfter(deadline: .now() + 0.8) {
@@ -1503,6 +1529,10 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         latestAt = Date()
         Self.saveCache(weather)
         fetching = false
+        let temp = weather["currentTemp"] as? String ?? "?"
+        let alt = weather["altitude"] as? String ?? "-"
+        let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        onLog?("天气：取数成功 \(temp)℃ 海拔 \(alt)m（\(time)）")
         onUpdate?(weather)
     }
 
