@@ -408,6 +408,11 @@ final class NativeReceiver {
         log(message); stopOnQueue()
         DispatchQueue.main.async { [weak self] in self?.onFailure?() }
     }
+    /// 输出停止：保留定位与刷新（缓存继续更新），只把回调换成空实现。
+    func detach() {
+        onUpdate = { _ in }
+    }
+
     func stop() { queue.async { [weak self] in self?.stopOnQueue() } }
     private var activeMedia: CarPlayMediaSession? { sessions.values.first(where: { $0.media != nil })?.media }
     /// All fingers currently held by `source` (normalized 0…1); an empty list releases them.
@@ -515,6 +520,14 @@ final class NativeReceiver {
     private static func containsRandomAccess(_ accessUnit: Data, codec: VideoCodec) -> Bool {
         (try? AnnexB.units(in: accessUnit))?.contains { codec.isRandomAccess($0) } ?? false
     }
+    /// App 启动即预热天气：定位 + 查一次，写入缓存；连上车机后首帧就能推送。
+    func primeKoveWeather() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.koveWeather.start(onUpdate: { _ in }, onLog: { [weak self] in self?.log($0) })
+        }
+    }
+
     func showKoveTestPattern() {
         queue.async { [weak self] in self?.kove.showTestPattern() }
     }
@@ -537,7 +550,7 @@ final class NativeReceiver {
         cfmoto5.stop()
         cfmoto62.stop()
         kove.stop()
-        koveWeather.stop()
+        koveWeather.detach()
         tailing.stop()
         zxmoto.stop()
         carLink.stop()
@@ -1362,6 +1375,8 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     func start(onUpdate: @escaping ([String: Any]) -> Void, onLog: ((String) -> Void)? = nil) {
         self.onUpdate = onUpdate
         self.onLog = onLog
+        // App 启动时已经预热过（拿到缓存），这里只把回调换成真正的发送方，不再重建定时器
+        if timer != nil { return }
         // 先用上次成功的真实天气（车机热点没有外网，首帧请求经常失败）
         if latest == nil {
             latest = Self.loadCache()

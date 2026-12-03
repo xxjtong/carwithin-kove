@@ -572,6 +572,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "gearshape.fill"), style: .plain, target: self, action: #selector(toggleSettings))
         navigationItem.rightBarButtonItem?.accessibilityLabel = CWL("设置")
         locationManager.delegate = self
+        // App 打开就预热一次天气/海拔并写缓存，连上车机后首帧即可推送
+        receiver.primeKoveWeather()
         heading.font = .systemFont(ofSize: 32, weight: .bold)
         heading.numberOfLines = 0
 
