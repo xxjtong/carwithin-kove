@@ -1669,31 +1669,31 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         return ["date": df.string(from: date), "time": tf.string(from: date), "week": wf.string(from: date)]
     }
 
+    /// WMO weather code → The Weather Company 图标码。
+    /// 依据 IBM/TWC 官方图标表：0-47，其中 27/28、29/30、31/32、33/34、45/46/47 区分昼夜，
+    /// 39/41 仅白天，45/46 为夜间阵雨/阵雪。
     private static func twcCode(_ wmo: Int, isDay: Bool) -> Int {
         switch wmo {
-        case 0: return isDay ? 32 : 31
-        case 1: return isDay ? 34 : 33
-        case 2: return isDay ? 30 : 29
-        case 3: return 26
-        case 45, 48: return 20
-        case 51, 53, 55: return 9
-        case 56, 57: return 8
-        case 61: return 11
-        case 63: return 12
-        case 65: return 40
-        case 66, 67: return 10
-        case 71: return 14
-        case 73: return 16
-        case 75: return 42
-        case 77: return 13
-        case 80: return 39
-        case 81: return 12
-        case 82: return 40
-        case 85: return 41
-        case 86: return 42
-        case 95: return 4
-        case 96, 99: return 35
-        default: return 44
+        case 0: return isDay ? 32 : 31          // 晴：Sunny / Clear
+        case 1: return isDay ? 34 : 33          // 少云：Mostly Sunny / Mostly Clear
+        case 2: return isDay ? 30 : 29          // 多云：Partly Cloudy
+        case 3: return 26                       // 阴：Cloudy
+        case 45, 48: return 20                  // 雾：Foggy
+        case 51, 53, 55: return 9               // 毛毛雨：Drizzle
+        case 56, 57: return 8                   // 冻毛毛雨：Freezing Drizzle
+        case 61, 63: return 12                  // 小雨/中雨：Rain
+        case 65: return 40                      // 大雨：Heavy Rain
+        case 66, 67: return 10                  // 冻雨：Freezing Rain
+        case 71, 73: return 16                  // 小雪/中雪：Snow
+        case 75: return 42                      // 大雪：Heavy Snow
+        case 77: return 13                      // 米雪：Flurries
+        case 80, 81: return isDay ? 39 : 45     // 阵雨/强阵雨：Scattered Showers
+        case 82: return 40                      // 暴雨：Heavy Rain
+        case 85: return isDay ? 41 : 46         // 阵雪：Scattered Snow Showers
+        case 86: return 42                      // 强阵雪：Heavy Snow
+        case 95: return 4                       // 雷阵雨：Thunderstorms
+        case 96, 99: return 35                  // 雷阵雨伴冰雹：Mixed Rain and Hail
+        default: return 44                      // 未知：N/A
         }
     }
 
@@ -1717,6 +1717,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         case 42: return "大雪"
         case 13: return "米雪"
         case 39: return "阵雨"
+        case 45: return "阵雨"
+        case 46: return "阵雪"
+        case 47: return "雷阵雨"
         case 41: return "阵雪"
         case 4: return "雷阵雨"
         case 35: return "雷阵雨伴冰雹"
