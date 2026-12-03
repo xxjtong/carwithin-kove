@@ -1337,9 +1337,12 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private var onUpdate: (([String: Any]) -> Void)?
     private var fetching = false
     private var lastFetch = Date.distantPast
+    private static let cacheKey = "koveWeatherCache"
 
     func start(onUpdate: @escaping ([String: Any]) -> Void) {
         self.onUpdate = onUpdate
+        // 先用上次成功的真实天气（离线时车机热点没有外网，首帧请求通常失败）
+        if latest == nil { latest = Self.loadCache() }
         DispatchQueue.main.async {
             let m = CLLocationManager()
             m.delegate = self
@@ -1420,6 +1423,7 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
                 weather["aqi"] = aqi ?? "—"
                 self.queue.async {
                     self.latest = weather
+                    Self.saveCache(weather)
                     self.onUpdate?(weather)
                     self.fetching = false
                 }
@@ -1427,14 +1431,20 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         }.resume()
     }
 
+    private static func loadCache() -> [String: Any]? {
+        guard let data = UserDefaults.standard.data(forKey: cacheKey),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object
+    }
+
+    private static func saveCache(_ weather: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: weather) else { return }
+        UserDefaults.standard.set(data, forKey: cacheKey)
+    }
+
+    /// 请求失败：不解锁伪造数据。有缓存就继续用缓存，没有就保持静默。
     private func finishRefresh() {
-        queue.async {
-            self.fetching = false
-            guard self.latest == nil else { return }
-            let placeholder = Self.buildPlaceholder(date: Date())
-            self.latest = placeholder
-            self.onUpdate?(placeholder)
-        }
+        queue.async { self.fetching = false }
     }
 
     private func fetchAQI(latitude: Double, longitude: Double, completion: @escaping (String?) -> Void) {
@@ -1466,17 +1476,17 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         let code = twcCode(wmo, isDay: isDay == 1)
         weather["code"] = String(code)
         weather["weather"] = weatherText(wmo)
-        if let n = current["temperature_2m"] as? NSNumber { weather["currentTemp"] = String(n.intValue) }
-        if let n = current["relative_humidity_2m"] as? NSNumber { weather["humidity"] = String(n.intValue) }
-        if let n = current["pressure_msl"] as? NSNumber { weather["pressure"] = String(n.intValue) }
+        if let n = current["temperature_2m"] as? NSNumber { weather["currentTemp"] = String(Int(n.doubleValue.rounded())) }
+        if let n = current["relative_humidity_2m"] as? NSNumber { weather["humidity"] = String(Int(n.doubleValue.rounded())) }
+        if let n = current["pressure_msl"] as? NSNumber { weather["pressure"] = String(Int(n.doubleValue.rounded())) }
         if let n = current["visibility"] as? NSNumber { weather["visibility"] = String(Int((n.doubleValue / 1000).rounded())) }
         if let n = current["wind_speed_10m"] as? NSNumber, let d = current["wind_direction_10m"] as? NSNumber {
             weather["wind"] = windText(speed: n.doubleValue, direction: d.doubleValue)
         }
         let highs = daily["temperature_2m_max"] as? [NSNumber] ?? []
         let lows = daily["temperature_2m_min"] as? [NSNumber] ?? []
-        if let h = highs.first { weather["highTemp"] = String(h.intValue) }
-        if let l = lows.first { weather["lowTemp"] = String(l.intValue) }
+        if let h = highs.first { weather["highTemp"] = String(Int(h.doubleValue.rounded())) }
+        if let l = lows.first { weather["lowTemp"] = String(Int(l.doubleValue.rounded())) }
         let uv = daily["uv_index_max"] as? [NSNumber] ?? []
         if let u = uv.first { weather["uv"] = uvText(u.doubleValue) }
         if let sun = daily["sunrise"] as? [String], let first = sun.first { weather["sunrise"] = String(first.suffix(5)) }
@@ -1487,15 +1497,6 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         return weather
     }
 
-    private static func buildPlaceholder(date: Date) -> [String: Any] {
-        var weather: [String: Any] = [
-            "code": "32", "weather": "晴", "currentTemp": "20", "highTemp": "20", "lowTemp": "10",
-            "humidity": "50", "pressure": "1013", "visibility": "10", "wind": "南风 1级",
-            "uv": "弱", "aqi": "良", "sunrise": "07:00", "sunset": "18:00"
-        ]
-        weather["pubDate"] = pubDate(date)
-        return weather
-    }
 
     private static func pubDate(_ date: Date) -> [String: String] {
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "zh_CN")
