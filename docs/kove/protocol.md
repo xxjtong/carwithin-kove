@@ -492,6 +492,7 @@ KoveOutput
 |---|---|
 | 自动切页命令 | **确认不存在**（2026-12-03 实测，见 §10.2）。`CONFIG_Mirror` 对应 `{"fun":"mirror","type":"0"}`（仅停止时出现）；75 组 `fun/type` 全部无反应；官方 App 的「投屏导航界面打开成功」指的是手机端自己的 Activity，不是仪表页 |
 | 触摸回传 | **App 侧根本不上报触摸**：无 touch 类 JSON、无对应 func；固件的 `sendTouchEvent` 痕迹未在应用层使用 |
+| 按键事件 | **有，但语义被 HFP 限死**：车把按键经**经典蓝牙 HFP** 回传，手机只拿到「接听/挂断」（实车已测，见 `docs/KOVE-800X.md`）；Wi-Fi（EY）链路无按键消息；固件里的 Ctrl/AOA HID/BLE `AAA5` 属 SDK 通用能力，未见启用。手机无法反向注入。详见 §10.4 |
 | 音频 | 未发现 AUDIO 帧；车机无喇叭（`Func.AUDIO_DATA=1` 仅为协议占位） |
 | JPEG 模式 | **确认是应用侧正式能力**：`Func.JPEG=7` + `ScreenRecorder`/MediaProjection 抓屏 + `zipRate` 质量参数；未在车机实测（见 §11） |
 | checksum | **算法已定位**：手机端按 4 字节小端整型累加后折叠高 16 位（RFC1071 风格），见 §11；实测填 0 也能通过，说明车机未强校验 |
@@ -575,24 +576,157 @@ Mac 加入车机热点（本机 `192.168.13.20`），`11111`/`11113` 可连，`1
 |---|---|---|---|---|
 | 1 | [x] **多客户端限制** | ~~iPhone + Mac 同时在场~~ | 已测：第二台设备无法加入车机热点 | ✅ **AP 层限制**，只允许 1 个 Wi-Fi 客户端；TCP 层未见互斥需求 |
 | 2 | [ ] **BLE 特征与命令** | 车机通电、在蓝牙范围（不需要 Wi-Fi） | Mac 连 `0000aaa0` 服务，枚举 `aaa1–aaa9` 的 property，读 `aaa1/aaa5` 初值，试写 `aaa7`（先在 `Tools/kove/ble_scan.swift` 基础上扩展） | 记录 9 个特征的 UUID/property/初值，并给出至少一条可复现的写命令 |
-| 3 | [ ] **JPEG 模式 0x07** | Mac 连车机热点 | 生成 592×800 JPEG → 用 `func=0x07` 送礼 11111 → 观察仪表是否出图；对比 `zipRate` 质量与带宽 | 出图/黑屏二者之一即可定论，附实测带宽 |
+| 3 | [ ] **按键回传抓包（补蓝牙）** | Mac/iPhone 连车机热点 + 蓝牙已配对 | 推流中在仪表上按 SET / MOD / 长按 ESC，**同时抓 11111+11113 和蓝牙 HCI**（`btmon`/HCI 日志）。重点看两点：①Wi-Fi 侧有无新的 `fun`；②蓝牙侧除 HFP 通话控制外，有无 AVRCP/自定义特征数据 | 两个方向都要给结论：Wi-Fi 侧有/无按键消息；蓝牙侧是否只有 HFP（当前结论），是否存在原始键值通道 |
+| 3b | [ ] **AVRCP 媒体键验证**（成本最低，优先做） | 手机蓝牙连车机，播放音乐（Apple Music/网易云） | 播放中依次按 ENT、ESC、上、下、SET、MOD，看手机是否换曲/暂停/调音量；同时看 HCI 有无 `AVRCP` passthrough（0x44/0x45/0x48） | 若换曲生效 → 车把键可当媒体键用，CarPlay 播放控制可做（由系统处理，不需要我们注入）；若无效 → 按键只映射到 HFP，彻底结案 |
+| 4 | [ ] **JPEG 模式 0x07** | Mac 连车机热点 | 生成 592×800 JPEG → 用 `func=0x07` 送礼 11111 → 观察仪表是否出图；对比 `zipRate` 质量与带宽 | 出图/黑屏二者之一即可定论，附实测带宽 |
 
 ### 需要外部条件
 
 | # | 项目 | 条件 | 做法 | 判定完成 |
 |---|---|---|---|---|
-| 4 | [ ] **checksum 是否被校验** | Mac 连车机热点 | 先发一帧**故意算错**的 checksum 看是否被丢弃；再发正确值确认正常出画（算法见 §10.1） | 明确车机是否校验；若校验，决定是否在 `KoveOutput` 实现 |
-| 5 | [ ] **不同固件对比** | 另一批次/另一版仪表固件 | 复跑 `Tools/kove/probe_mirror_cmd.py` 与基线握手，记录 `ver` 字段、`OK` 参数是否变化 | 至少两个固件版本的 `ver`/`OK` 记录 |
+| 5 | [ ] **checksum 是否被校验** | Mac 连车机热点 | 先发一帧**故意算错**的 checksum 看是否被丢弃；再发正确值确认正常出画（算法见 §10.1） | 明确车机是否校验；若校验，决定是否在 `KoveOutput` 实现 |
+| 6 | [ ] **不同固件对比** | 另一批次/另一版仪表固件 | 复跑 `Tools/kove/probe_mirror_cmd.py` 与基线握手，记录 `ver` 字段、`OK` 参数是否变化 | 至少两个固件版本的 `ver`/`OK` 记录 |
 
 ### 已完成，不需要再测
 
 - ✅ 多客户端限制 → **AP 层只允许 1 个 Wi-Fi 客户端**（实测第二台被拒；App 无相关文案）
 - ✅ 自动切页指令 → **确认不存在**（§10.2）
-- ✅ checksum 算法 → 已定位（§10.1），仅"是否被校验"待定，见 #4
+- ✅ checksum 算法 → 已定位（§10.1），仅"是否被校验"待定，见 #5
 - ✅ 触摸回传 → App 侧不上报，协议无此能力（§10.1）
 - ✅ 11112/11115 → 车机未开放
 
 ---
+
+## 10.4 按键 / 触摸事件：只有「车机 → 手机」，没有反向
+
+对 GaugeUpdater 内置的仪表固件 `assets/update.bin`（36MB，SigmaStar AMT630HV100 + AWTK + Carbit/EC SDK）做字符串核对（未运行、未刷机）：
+
+| 方向 | 证据（固件字符串） | 判定 |
+|---|---|---|
+| **车机 → 手机（按键）** | `[CtrlService]sendSystemKeyEvent: unsupported key=%d`、`sendSystemKeyEvent: mirror not started`、`[ECAoaHidService]sendKeyEvent,key=%d`、`[ECSDKImp]sendInputAction: actionId=%d, keyCode=%d`，符号 `mirror_sendSystemKeyEvent` / `ctrls_sendSystemKeyEvent` / `ectiny_imp_sendSystemKeyEvent` | **存在**；只在镜像会话启动后转发；USB（AOA）路径走 HID 键值 |
+| **车机 → 手机（触摸）** | `sendTouchEvent: touch={pointX=%d, pointY=%d, slot=%d}, type=%d`、`mirror_sendTouchEvent`、`[ECAoaHidService]sendHIDTouchEvent` | **存在**（SDK 通用能力）；本表无触摸屏、App 也不上报，实际未用 |
+| **手机 → 车机（按键）** | 全库无 `recv*key` / `parseKey` / `handleKey` 接收解析；APK 无 `injectInputEvent` / `KEYCODE_ESCAPE` / `dispatchKeyEvent`；BLE 侧唯一的 `onCharacteristicChanged` 在 uni-app 蓝牙插件里，EY SDK 不订阅通知 | **不存在** |
+
+### 10.4.1 车机侧一共四条「往上位机发事件」的通道
+
+固件里能凑齐的不是一条通道，而是四条，全部是**车机 → 手机**方向：
+
+| # | 通道 | 固件证据 | 载体 |
+|---|---|---|---|
+| 1 | 镜像控制通道 | `[CtrlService]sendSystemKeyEvent: failed to send ReqScreenEvent`、`sendSystemKeyEvent: mirror not started` | TCP（EY/Ctrl） |
+| 2 | USB AOA HID | `[ECAoaHidService]sendKeyEvent,key=%d`、`sendHidControlEvent: invalid key`、`sendHIDTouchEvent` | USB 附件模式 |
+| 3 | EC SDK 输入动作 | `[ECSDKImp]sendInputAction: actionId=%d, keyCode=%d` | 同上 |
+| 4 | **BLE 通知** | AT 指令 `AT+GATTSEND=AAA5%s`（发送/notify）、`AT+GATTSET=AAA2/AAA3/AAA7%s`（写本地特征值） | BLE GATT |
+
+另外 `[ECSDKImp]openAppPage: page=%d` / `openAppPage2: page=%d, channel=%d` / `sendSwitchAppToMainPage`
+说明它还能**反向请求手机切 App 页面**——注意这是「仪表让手机换页」，不是「手机让仪表换页」，与 §10.2 不冲突。
+
+### 10.4.2 但官方 App 并没有消费这些事件
+
+| 检查 | 结果 |
+|---|---|
+| App 识别的 `fun` 白名单 | 只有 `funSwitch` / `mirror` / `ota` / `skin` / `activate` / `weather` / `curLocation` / `resetWifi` / `hotspot`（`LinkFragment` 内常量），**无 `key` / `keyEvent` / `input`** |
+| `actionId` / `keyCode` / `sendKeyEvent` 在 APK 里 | 只出现在 weex/uni-app 输入组件与华为 HMS，**不在 EY SDK** |
+| BLE 是否订阅 AAA5 通知 | 否。全库唯一 `onCharacteristicChanged` 在 `io.dcloud` 蓝牙插件里；EY SDK 只写 `aaa7/aaa8` |
+| 固件是否只在镜像会话内转发 | 是（`mirror not started`） |
+
+所以分两层看：
+
+- **投屏（Wi-Fi / EY）层**：确实没有按键消息，也没有接收端——这一层是断的；
+- **蓝牙层**：按键是通的，但走的是经典蓝牙 HFP，只有通话控制语义（见 §10.4.4 的历史实测）。
+
+两者不矛盾：**车把按键确实会到手机，只是不走投屏链路、也不是原始键值。**
+
+### 10.4.3 对我们的意义（与 §10.2 分开看）
+
+- 想用「手机发按键让仪表切页」——**彻底不通**，这条已经可以结案；
+- 反过来，「**车把按键 → 手机**」是**真实存在且已实测通了**的通道，但被 HFP 限死成「接听/挂断」。要做「原车按键控 CarPlay」（上一首/下一首/返回），
+  还缺原始键值通道——候选是 BLE `AAA5` notify 或 `ReqScreenEvent`（见 §10.3 的按键回传抓包）。
+  MOTO-HUB 的 handlebar buttons 做的正是这件事，说明这条路在同类硬件上走得通。
+
+三条推论：
+
+1. `1.0.7.5` / `1.0.7.6` 发的 `{"fun":"key","code":27}` 一类命令**在协议里没有对应实现**——官方 App 的 `fun` 白名单里根本没有 key，
+   车机也不解析入向按键。这与 §10.2「切页命令不存在」互相印证：**手机侧没有任何途径把按键注入仪表**。
+2. `unsupported key=%d` 说明可转发的键值有**白名单**，不是任意键都发。
+3. `mirror not started` 说明按键转发依赖镜像会话——这给了我们一个可抓包验证的入口（见 §10.3）。
+
+> 与方法学一致：以上均为固件/APK 静态字符串，未经动态验证；但符号成组出现（发送函数 + 失败分支 + 服务名），判定置信度高。
+
+### 10.4.4 历史实测：车把按键走经典蓝牙 HFP（2026-11 期间，已记入 `docs/KOVE-800X.md`）
+
+早前实车测试的记录原文：
+
+> 「车机物理按键走**经典蓝牙 HFP**（接听/挂断），App 拿不到原始按键，无法映射到 CarPlay」
+> —— `docs/KOVE-800X.md`「已知限制」
+
+**2026-12-03 补充实测（键位映射）**：手机蓝牙连上车机后，来电时
+
+| 按键 | 行为 |
+|---|---|
+| **ENT** | **接听** |
+| **ESC** | **挂断** |
+
+这组映射把结论钉死了：
+
+- 车把按键不是"没反应"，而是被固件翻译成 **HFP 的接听/挂断**（对应 AT `ATA` / `+CHUP`，或 `+CKPD=200`）发给手机；
+- 手机侧收到的是**通话语义**，不是原始键值——所以第三方 App（含 CarWithin）拿不到 ENT/ESC 的 keyCode；
+- **副作用（对我们是好事）**：CarPlay 里来电时，按车把 ENT 就能接、ESC 能挂，CarPlay 界面会跟随系统通话状态变化，**不需要掏手机**。这条要写进用户手册，别当缺点。
+
+**ESC 的双重语义**（容易混淆，记录在此）：
+
+| 场景 | ESC 短按 | ESC 长按 |
+|---|---|---|
+| 通话中 | **挂断**（HFP `+CHUP`） | 未测 |
+| 非通话（主界面） | 无动作 | **进入/退出镜像页**（`docs/KOVE-800X.md` §4） |
+
+> 也就是说：**"长按 ESC 进镜像页"与"短按 ESC 挂断"是两套互不冲突的语义**，这也是为什么之前用命令模拟 ESC 永远无效——ESC 是仪表本地键，只有长按语义在本地生效，短按语义走蓝牙。
+
+这条结论解释了三件此前互相打架的事：
+
+| 现象 | 解释 |
+|---|---|
+| 11111/11113 上从来抓不到按键 JSON | 按键**不走投屏链路**，走的是蓝牙 HFP |
+| 官方 App 的 `fun` 白名单里没有 key | App 确实不通过 EY 收按键；通话键由系统电话栈处理 |
+| 固件却有 `sendSystemKeyEvent` / AOA HID / BLE `AAA5` | 那是 Carbit EC SDK 的**通用能力**，在 USB AOA 或其它车型/固件上启用；800X 的 Wi-Fi 路径未见启用证据 |
+
+含义：**按键回传是"有，但只有通话语义"**——能接听/挂断，不能上一首/返回，也拿不到键名/键值。
+
+> 证据等级：结论来自实车按键测试，但仓库只保留了这一句结论，原始 HCI 日志/时间戳未留档；
+> 若要做 CarPlay 按键映射，需重新按 §10.3 #3 抓一次（含蓝牙 HCI，而不只是 TCP）。
+
+---
+
+### 10.4.5 SDK 侧证据：按键 API 有，但**不在 EY 模块里**
+
+固件里能直接看到源文件名：
+
+```
+D:\AMT630HV100\sansan-mvutils-lib\mwutils--630hv10020250428\mwutils-v2.3.0.7\
+amt630hv100-freertos\app\carlink\EY\carlink_ey_server.c
+```
+
+即 **EY 是方案商 mwutils v2.3.0.7 里的一个 carlink 子模块**，与 PXC 并列。两者的 API 面差别极大：
+
+| 模块 | 与按键/输入相关的符号 | 说明 |
+|---|---|---|
+| **EY（我们用的这套）** | `carlink_ey_init`、`carlink_ey_network_init`、`EY_CARLINK_EVENT_CONNECT`、`EY_CARLINK_EVENT_DISCONNECT` | **只有建立/断开两个事件，没有任何按键或输入 API** |
+| **PXC（卡比特/春风那条）** | `sendBtnEvent`、`sendInputAction(actionId,keyCode)`、`sendInputText(text)`、`sendInputSelection(start,stop)`、`sendSwitchAppPage`、`sendSwitchAppToMainPage`、`sendSwitchFront`、`sendStartPhoneBluetooth`、`sendRequestPhoneNotification` | 一整套「车机驱动手机 UI」的 API（翻页、输入文字、选中、按键） |
+| EC SDK 封装层 | `openAppPage(page)`、`openAppPage2(page,channel)`、`playCarTTS`、`queryPageIcon`、`queryGPS`、`queryTime` | 对 PXC/AOA 的上层包装 |
+| AOA HID（USB） | `sendKeyEvent(key)`、`sendHidControlEvent`、`sendHIDTouchEvent` | USB 附件模式，仪表当 HID 设备 |
+| CtrlService（镜像态） | `sendSystemKeyEvent` → `ReqScreenEvent`、`sendTouchEvent` | 仅 `mirror started` 后可用 |
+| BLE | `AT+GATTSEND=AAA5`（notify）、`AT+GATTSET=AAA2/AAA3/AAA7` | 固件用 AT 指令操作 GATT |
+| **经典蓝牙栈** | `+CKPD`、`ATA`、`+CHUP`、`+BVRA`、`+VGS/+VGM`、`+CLIP`、`AT+AVRCPCFG=35`、AVRCP passthrough；事件 `EC_EVENT_BT_HFPSTAT` | 仪表同时是 **HFP HF + AVRCP CT**（还有 A2DP/PBAP/MAP） |
+
+结论（这也是对「SDK 里有没有相关功能」的正面回答）：
+
+1. **有**——`sendBtnEvent` / `sendInputAction(keyCode)` / `sendKeyEvent` 这些 API 在 SDK 里是齐的，语义明确（把车机侧的按键与输入动作发给手机，让手机执行翻页、输入、选中）。
+2. **但都不在 EY 模块**。EY 的 `carlink_ey_server.c` 只对外暴露连接/断开，没有任何按键函数——所以 **800X 走 11111/11113 这条路上，物理上不存在按键 API**。
+3. 800X 上真正落地的是**经典蓝牙栈**（HFP/AVRCP），与 §10.4.4 的实车结论一致：能接听/挂断，拿不到原始键值。
+4. 若要在 800X 上做按键映射，只有两条路：①抠蓝牙侧（HFP 已限死语义，AVRCP 是否被按键驱动待验证）；②换 PXC 型仪表/固件（有 `sendBtnEvent`，但那不是这块表）。
+
+> 方法学：以上为固件符号与日志串，未做反汇编级调用图分析；「API 是否存在」置信度高，
+> 「在 800X 上是否被按键触发」不成立（EY 模块无此函数）。
 
 ## 11. 证据与复现
 

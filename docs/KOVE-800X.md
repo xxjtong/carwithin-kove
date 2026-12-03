@@ -149,7 +149,9 @@ Android 的编码画布默认 592×770（可在输出设置改为 592×800 并�
 - **进入镜像/投屏页必须手动**：仪表上长按 **ESC**。2026-12-03 用 Mac 直连实测 75 组控制命令
   （含 mirror/page/screen/switch/display/navi… 与 ESC 按键模拟）全部无反应，`11112` 未开放，
   官方 App 的「投屏导航界面打开成功」指的是手机端 Activity；结论见 `docs/kove/protocol.md` §10.2；
-- 车机物理按键走**经典蓝牙 HFP**（接听/挂断），App 拿不到原始按键，无法映射到 CarPlay；
+- 车机物理按键走**经典蓝牙 HFP**，App 拿不到原始按键，无法映射到 CarPlay；但**来电可按键处理**：
+  **ENT 接听、ESC 挂断**（2026-12-03 实车确认，CarPlay 会跟随通话状态，不必掏手机）。
+  固件侧另有 Ctrl/AOA HID/BLE `AAA5` 三条通道，但 Wi-Fi（EY）路径未启用，见 `docs/kove/protocol.md` §10.4；
 - CarPlay 本地显示使用 iOS 私有接口，**无法上架 App Store**；
 - 本项目基于 AGPL-3.0 的 CarWithin，分发需遵守 AGPL；
 - Android 侧**已在 800X 实车出画**（画面源为 CarWith/Car+ 的 CarLife）；长时间运行、其他手机型号
