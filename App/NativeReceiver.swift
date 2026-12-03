@@ -248,6 +248,12 @@ final class NativeReceiver {
                 }
             }
             if configuration.koveEnabled {
+                // 3 分钟发不出一帧就整会话停止（与上游春风规则一致），避免后台空转
+                self.kove.onGiveUp = { [weak self] in
+                    self?.queue.async { [weak self] in
+                        self?.fail("凯越：车机连续 3 分钟无响应，已停止 CarPlay")
+                    }
+                }
                 self.kove.start(targetAddress: "192.168.13.1",
                                 width: configuration.koveCanvasWidth,
                                 height: configuration.koveCanvasHeight,
@@ -852,6 +858,11 @@ final class KoveEYOutput {
     private var latestWeather: [String: Any]?
     private var canvasWidth = 592
     private var canvasHeight = 800
+    private var lastSendOK = Date()
+    private var lastSendAttempt = Date()
+    private var sendFailureLogged = false
+    private var stallTimer: DispatchSourceTimer?
+    var onGiveUp: (() -> Void)?
     private var testUntil: DispatchTime?
     private var testTimer: DispatchSourceTimer?
 
@@ -867,6 +878,7 @@ final class KoveEYOutput {
             self.requestKeyframe = requestKeyframe
             self.running = true
             self.log("凯越：连接 \(targetAddress):11113/11111；启动后在仪表按 ESC 切到导航页")
+            self.startStallWatchdog()
             self.startControl()
             self.startVideo()
         }
@@ -1099,8 +1111,27 @@ final class KoveEYOutput {
         controlBuffer.removeAll(keepingCapacity: false)
         videoBuffer.removeAll(keepingCapacity: false)
         testTimer?.cancel(); testTimer = nil
+        stallTimer?.cancel(); stallTimer = nil
         testUntil = nil
         if notify { log("凯越：已停止") }
+    }
+
+    /// 断联兜底：连续 3 分钟没有一帧发送成功，自动停止（与上游春风车型的 180 秒规则一致）。
+    private func startStallWatchdog() {
+        stallTimer?.cancel()
+        lastSendOK = Date()
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 10, repeating: 10)
+        t.setEventHandler { [weak self] in
+            guard let self, self.running else { return }
+            let stalled = Date().timeIntervalSince(self.lastSendOK)
+            guard stalled >= 180 else { return }
+            self.log("凯越：连续 \(Int(stalled)) 秒无法发送视频，已自动停止以节省后台资源")
+            self.stallTimer?.cancel(); self.stallTimer = nil
+            self.onGiveUp?()
+        }
+        t.resume()
+        stallTimer = t
     }
 
     private func startControl() {
@@ -1117,6 +1148,13 @@ final class KoveEYOutput {
                 self.sendEY(["fun": "activate", "type": "1"])
                 if let weather = self.latestWeather {
                     self.sendEY(["fun": "weather", "data": weather])
+                    // 投屏页似乎只取连接后的第一帧：补发两次，确保它拿到的是最新值而不是启动缓存
+                    for delay in [1.0, 3.0] {
+                        self.queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                            guard let self, self.controlReady, let w = self.latestWeather else { return }
+                            self.sendEY(["fun": "weather", "data": w])
+                        }
+                    }
                 }
                 self.receiveControl(c)
             case .failed(let error):
@@ -1187,12 +1225,23 @@ final class KoveEYOutput {
 
     private func sendFrame(_ function: UInt8, _ payload: Data) {
         guard let video else { return }
+        // 断线时 30fps × 每帧一条会把日志刷爆，这里只打首次失败
+        lastSendAttempt = Date()
         var frame = Data([0xAA, 0xBB, 0xCC, function, 0x00, 0x00, 0x00, 0x00])
         var length = UInt32(payload.count).littleEndian
         frame.append(Data(bytes: &length, count: 4))
         frame.append(payload)
         video.send(content: frame, completion: .contentProcessed { [weak self] error in
-            if let error { self?.log("凯越：视频发送失败 \(error.localizedDescription)") }
+            guard let self else { return }
+            if let error {
+                if !self.sendFailureLogged {
+                    self.sendFailureLogged = true
+                    self.log("凯越：视频发送失败 \(error.localizedDescription)（后续同类错误不再重复记录）")
+                }
+            } else {
+                self.sendFailureLogged = false
+                self.lastSendOK = Date()
+            }
         })
     }
 
@@ -1542,9 +1591,11 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         Self.saveCache(weather)
         fetching = false
         let temp = weather["currentTemp"] as? String ?? "?"
-        let alt = weather["altitude"] as? String ?? "-"
+        let code = weather["code"] as? String ?? "-"
+        let altValue = altitude ?? location?.altitude
+        let alt = altValue.map { String(Int($0.rounded())) } ?? "-"
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
-        logThrottled("天气：取数成功 \(temp)℃ 海拔 \(alt)m（\(time)）", state: "ok-\(temp)")
+        logThrottled("天气：取数成功 \(temp)℃ code=\(code) 海拔 \(alt)m（\(time)）", state: "ok-\(temp)-\(code)")
         onUpdate?(weather)
     }
 
