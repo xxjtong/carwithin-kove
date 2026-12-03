@@ -1423,17 +1423,13 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         if let loc = location { data["altitude"] = String(Int(loc.altitude.rounded())) }
         let stale = latestAt.map { now.timeIntervalSince($0) > Self.staleLimit } ?? true
         if stale {
-            data["currentTemp"] = "?"
-            data["weather"] = "?"
-            data["code"] = "44"
-            data["highTemp"] = "?"
-            data["lowTemp"] = "?"
-            data["humidity"] = "?"
-            data["pressure"] = "?"
-            data["visibility"] = "?"
-            data["wind"] = "?"
-            data["aqi"] = "?"
-            data["uv"] = "?"
+            // 实测：车机把非数字当 atoi 处理，"?" 会显示成 0℃。
+            // 因此失效时**整个温度/天气字段都不下发**，只保留海拔与未知图标码，
+            // 让车机保持上一次的真实值，而不是被 0 覆盖。
+            var minimal: [String: Any] = ["code": "44"]
+            if let altitude = data["altitude"] { minimal["altitude"] = altitude }
+            if let pubDate = data["pubDate"] { minimal["pubDate"] = pubDate }
+            data = minimal
         }
         onUpdate(data)
     }
@@ -1551,7 +1547,7 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         let isDay = (current["is_day"] as? NSNumber)?.intValue ?? 1
         let code = twcCode(wmo, isDay: isDay == 1)
         weather["code"] = String(code)
-        weather["weather"] = weatherText(wmo)
+        weather["weather"] = twcChinese(code)
         if let n = current["temperature_2m"] as? NSNumber { weather["currentTemp"] = String(Int(n.doubleValue.rounded())) }
         if let n = current["relative_humidity_2m"] as? NSNumber { weather["humidity"] = String(Int(n.doubleValue.rounded())) }
         if let n = current["pressure_msl"] as? NSNumber { weather["pressure"] = String(Int(n.doubleValue.rounded())) }
@@ -1606,6 +1602,35 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         case 95: return 4
         case 96, 99: return 35
         default: return 44
+        }
+    }
+
+    /// 与 `code` 同源的文本：车机主界面与投屏界面分别按文本/图标渲染，
+    /// 两套表并存会出现「主界面晴转、投屏界面阵雨」这种自相矛盾。
+    private static func twcChinese(_ code: Int) -> String {
+        switch code {
+        case 32, 31: return "晴"
+        case 34, 33: return "晴间多云"
+        case 30, 29: return "多云"
+        case 26, 27: return "阴"
+        case 20, 21, 45, 48: return "雾"
+        case 9: return "毛毛雨"
+        case 8: return "冻毛毛雨"
+        case 11: return "小雨"
+        case 12: return "中雨"
+        case 40: return "大雨"
+        case 10: return "冻雨"
+        case 14: return "小雪"
+        case 16: return "中雪"
+        case 42: return "大雪"
+        case 13: return "米雪"
+        case 39: return "阵雨"
+        case 41: return "阵雪"
+        case 4: return "雷阵雨"
+        case 35: return "雷阵雨伴冰雹"
+        case 24: return "大风"
+        case 44: return "未知"
+        default: return "未知"
         }
     }
 
