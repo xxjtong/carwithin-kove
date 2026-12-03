@@ -1356,7 +1356,7 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         // 先用上次成功的真实天气（车机热点没有外网，首帧请求经常失败）
         if latest == nil {
             latest = Self.loadCache()
-            latestAt = latest == nil ? nil : (UserDefaults.standard.object(forKey: cacheKey + "At") as? Date)
+            latestAt = latest == nil ? nil : (UserDefaults.standard.object(forKey: Self.cacheKey + "At") as? Date)
         }
         DispatchQueue.main.async {
             let m = CLLocationManager()
