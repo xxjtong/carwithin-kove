@@ -1338,14 +1338,13 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private var onUpdate: (([String: Any]) -> Void)?
     private var onLog: ((String) -> Void)?
     private var fetching = false
-    private let pathMonitor = NWPathMonitor()
 
     // 推送节奏：每 10 秒一帧；推送前 1.5 秒预取，保证发出去的是"本周期刚取到的"
     private static let pushInterval: TimeInterval = 10
     private static let prefetchLead: TimeInterval = 1.5
-    // 温度的预取间隔：温度是分钟级变化的量，10 秒重拉没有意义，还会打满免费额度。
-    // 海拔则每帧实时取（GPS 每秒都在更新）。
-    private static let refreshInterval: TimeInterval = 30
+    // 固定 10 秒刷新一次（与推送同节奏）。Open-Meteo 免费额度 1 万/天，
+    // 8640 次/天 + AQI 288 次/天仍在额度内。
+    private static let refreshInterval: TimeInterval = 10
     private static let aqiInterval: TimeInterval = 300
     private static let cacheKey = "koveWeatherCache"
 
@@ -1356,6 +1355,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private var lastFetchStart = Date.distantPast
     private var aqiText: String?
     private var aqiAt: Date?
+    private var lastLogAt = Date.distantPast
+    private var lastLogState: String?
+    private static let logInterval: TimeInterval = 60
 
     func start(onUpdate: @escaping ([String: Any]) -> Void, onLog: ((String) -> Void)? = nil) {
         self.onUpdate = onUpdate
@@ -1373,13 +1375,6 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             m.startUpdatingLocation()
             self.manager = m
         }
-        // 网络一旦可用（回到家 Wi-Fi / 蜂窝恢复）立刻补取一次，而不是等下一个周期
-        pathMonitor.pathUpdateHandler = { [weak self] path in
-            guard let self, path.status == .satisfied else { return }
-            self.queue.async { self.prefetch(force: true) }
-        }
-        pathMonitor.start(queue: queue)
-
         queue.async { self.prefetch(force: true) }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 1)
@@ -1390,7 +1385,6 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
 
     func stop() {
         timer?.cancel(); timer = nil
-        pathMonitor.cancel()
         onUpdate = nil
         onLog = nil
         DispatchQueue.main.async {
@@ -1410,14 +1404,8 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
         queue.async {
-            // 海拔对垂直精度敏感：骑行中 GPS 的垂直误差可达几十米，抖动明显。
-            // 只在垂直精度可用时采纳，否则沿用上次值。
-            if loc.verticalAccuracy > 0, loc.verticalAccuracy <= 30 {
-                self.altitude = loc.altitude
-            }
-            let moved = self.location.map { $0.distance(from: loc) > 2000 } ?? true
+            self.altitude = loc.altitude
             self.location = loc
-            if moved { self.prefetch(force: true) }
         }
     }
 
@@ -1512,9 +1500,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             guard attempt < 2 else {
                 self.fetching = false
                 let last = self.latest?["currentTemp"] as? String
-                self.onLog?(last == nil
+                self.logThrottled(last == nil
                     ? "天气：取数失败（无历史值，本次只发海拔与未知图标）"
-                    : "天气：取数失败，继续重发上次成功值 \(last!)℃")
+                    : "天气：取数失败，继续重发上次成功值 \(last!)℃", state: "fail")
                 return
             }
             self.queue.asyncAfter(deadline: .now() + 0.8) {
@@ -1522,6 +1510,15 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
                 self.requestWeather(loc: loc, attempt: attempt + 1)
             }
         }
+    }
+
+    /// 天气日志限频：同一状态 60 秒内只打一条，避免每 10 秒刷屏。
+    private func logThrottled(_ message: String, state: String) {
+        let now = Date()
+        if lastLogState == state, now.timeIntervalSince(lastLogAt) < Self.logInterval { return }
+        lastLogAt = now
+        lastLogState = state
+        onLog?(message)
     }
 
     private func store(_ weather: [String: Any]) {
@@ -1532,7 +1529,7 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         let temp = weather["currentTemp"] as? String ?? "?"
         let alt = weather["altitude"] as? String ?? "-"
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
-        onLog?("天气：取数成功 \(temp)℃ 海拔 \(alt)m（\(time)）")
+        logThrottled("天气：取数成功 \(temp)℃ 海拔 \(alt)m（\(time)）", state: "ok-\(temp)")
         onUpdate?(weather)
     }
 
