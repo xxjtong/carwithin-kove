@@ -144,6 +144,9 @@ Android 的编码画布默认 592×770（可在输出设置改为 592×800 并�
 - 车机**不支持触摸**；CarPlay 操作在 iPhone 上进行；
 - 车机**无喇叭**，音频走 iPhone/蓝牙；
 - CarPlay 的 Dock 仍占底部，当前安全区 770 保证 Dock 可见；
+- **进入镜像/投屏页必须手动**：仪表上长按 **ESC**。2026-12-03 用 Mac 直连实测 75 组控制命令
+  （含 mirror/page/screen/switch/display/navi… 与 ESC 按键模拟）全部无反应，`11112` 未开放，
+  官方 App 的「投屏导航界面打开成功」指的是手机端 Activity；结论见 `docs/kove/protocol.md` §10.2；
 - 车机物理按键走**经典蓝牙 HFP**（接听/挂断），App 拿不到原始按键，无法映射到 CarPlay；
 - CarPlay 本地显示使用 iOS 私有接口，**无法上架 App Store**；
 - 本项目基于 AGPL-3.0 的 CarWithin，分发需遵守 AGPL；

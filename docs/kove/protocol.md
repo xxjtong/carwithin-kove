@@ -490,7 +490,7 @@ KoveOutput
 
 | 项目 | 状态 |
 |---|---|
-| 自动切页命令 | **未找到**。App 的 start mirror 就是我们已在发的 `0x04 MIRROR_START`；`ConfigConstants.CONFIG_Mirror = "mirror"` 对应 `{"fun":"mirror","type":"0"}`（抓包只在**停止**时出现）。`type` 是否为 1/2 可触发进页**待实测**：`Tools/kove/try_mirror_switch.py` |
+| 自动切页命令 | **确认不存在**（2026-12-03 实测，见 §10.2）。`CONFIG_Mirror` 对应 `{"fun":"mirror","type":"0"}`（仅停止时出现）；75 组 `fun/type` 全部无反应；官方 App 的「投屏导航界面打开成功」指的是手机端自己的 Activity，不是仪表页 |
 | 触摸回传 | **App 侧根本不上报触摸**：无 touch 类 JSON、无对应 func；固件的 `sendTouchEvent` 痕迹未在应用层使用 |
 | 音频 | 未发现 AUDIO 帧；车机无喇叭（`Func.AUDIO_DATA=1` 仅为协议占位） |
 | JPEG 模式 | **确认是应用侧正式能力**：`Func.JPEG=7` + `ScreenRecorder`/MediaProjection 抓屏 + `zipRate` 质量参数；未在车机实测（见 §11） |
@@ -519,6 +519,49 @@ KoveOutput
 
 > 复现：`dexdump -d classes5.dex | awk '/Class descriptor.*ChecksumUtils/{p=1} p'`，
 > APK 为 `com.kove.motor` 1.1.7（本仓库不提供该 APK）。
+
+---
+
+## 10.2 切页能力实测（2026-12-03，Mac 直连）
+
+**结论：仪表进入镜像/投屏页只能本地操作（长按 ESC），协议里没有对应指令。**
+
+### 环境
+
+Mac 加入车机热点（本机 `192.168.13.20`），`11111`/`11113` 可连，`11112` 拒绝连接。
+
+### 基线能力（正常）
+
+| 动作 | 结果 |
+|---|---|
+| `11111` + `MIRROR_START(592×800)` | 回 `OK 4f4b50022003…` → 592×800 / 30fps / 2000kbps |
+| 心跳 | `0x0F {"ver":"2.0"}`，约 2 秒一次 |
+| `11113` + `activate` | 连上，但**无任何回包**（本次未观察到文档记录的 `funSwitch`） |
+
+### 命令矩阵（全部无反应）
+
+在同时保持 11111 推流会话的条件下，向 `11113` 依次发送 75 组命令，间隔 1 秒：
+
+- `{"fun":"mirror","type":N}`，N = "1"…"5" 以及数字 1/2；
+- `{"fun":F,"type":"1"/"2"}`，F ∈ {page, screen, switch, display, navi, show, open, enter, front, foreground, focus, wake, wakeup, screenOn, mirrorPage, mirrorMode, mirrorState, mirrorShow, toMirror, app, appShow, activity, launch, start, mode, ui, view}；
+- `{"fun":F,"data":"1"}` / `{"data":["1"]}`，F ∈ {mirror, page, screen, switch}；
+- 模拟按键：`{"fun":"key","code":27}`、`{"fun":"keyEvent","keyCode":27}`、`{"fun":"keyevent","keyCode":27}`（ESC）。
+
+**结果：全部静默** —— 无回包、无 ACK、连接不断开、仪表停在主界面未跳页。
+
+> 车机对未知 `fun` 完全静默，因此无法通过回包反推命令名，只能靠静态分析。
+
+### 为什么判定"不存在"，而不是"没猜中"
+
+1. **App 侧没有按键注入**：dex 内无 `KEYCODE_ESCAPE` / `dispatchKeyEvent` / `injectKey` 等任何注入手段。
+2. **「投屏导航界面打开成功」不是仪表页**：该字符串出现在 uni-app 插件桥 `com.kove.erya.Erya.startConnect` 的回调里，链到
+   `com.eryanet.sdk.EryaSDK.startConnect(context, carNum, userId, nickName, userHead)`；类内常量含
+   `NaviActivity` / `RouteActivity` / `"开始跳转页面"`，即跳转的是**手机端 Activity**。
+3. **11112 未开放**，不存在"另一条控制通道"。
+
+### 遗留的现实操作
+
+镜像页需在仪表上长按 **ESC** 进入；自动化只能做到"起 CarPlay 不用点手机"，这一段必须人工。
 
 ---
 
