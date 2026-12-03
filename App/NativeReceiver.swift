@@ -1339,7 +1339,6 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     // 推送节奏：每 10 秒一帧；推送前 1.5 秒预取，保证发出去的是"本周期刚取到的"
     private static let pushInterval: TimeInterval = 10
     private static let prefetchLead: TimeInterval = 1.5
-    private static let staleLimit: TimeInterval = 25
     private static let aqiInterval: TimeInterval = 300
     private static let cacheKey = "koveWeatherCache"
 
@@ -1421,11 +1420,11 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         guard let onUpdate else { return }
         var data = latest ?? [:]
         if let loc = location { data["altitude"] = String(Int(loc.altitude.rounded())) }
-        let stale = latestAt.map { now.timeIntervalSince($0) > Self.staleLimit } ?? true
-        if stale {
-            // 实测：车机把非数字当 atoi 处理，"?" 会显示成 0℃。
-            // 因此失效时**整个温度/天气字段都不下发**，只保留海拔与未知图标码，
-            // 让车机保持上一次的真实值，而不是被 0 覆盖。
+        // 只有"从来没取到过"才省略字段（避免车机把空值当 0）。
+        // 取不到新数据时继续重发最后一次成功的真实值：温度本身十几分钟才变，
+        // v1.0.7.x 一直是这个行为，实车表现为正常；此前加的 25 秒过期判定反而
+        // 让车上（车机热点无外网）中断了更新，是本次回归的原因。
+        if latest == nil {
             var minimal: [String: Any] = ["code": "44"]
             if let altitude = data["altitude"] { minimal["altitude"] = altitude }
             if let pubDate = data["pubDate"] { minimal["pubDate"] = pubDate }
