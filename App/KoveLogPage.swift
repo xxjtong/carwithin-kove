@@ -35,8 +35,11 @@ final class KoveLogScrollPause: NSObject {
         isInstalled = true
         install()
 
-        guard let original = class_getInstanceMethod(ReceiverViewController.self, #selector(ReceiverViewController.log(_:))),
-              let replacement = class_getInstanceMethod(ReceiverViewController.self, #selector(ReceiverViewController.koveLog(_:)))
+        // 上游 log(_:) 是 private，无法用 #selector，只能按 Objective-C 选择器名取
+        let originalName = Selector(("log:"))
+        let replacementName = Selector(("koveLog:"))
+        guard let original = class_getInstanceMethod(ReceiverViewController.self, originalName),
+              let replacement = class_getInstanceMethod(ReceiverViewController.self, replacementName)
         else { return }
         method_exchangeImplementations(original, replacement)
     }
