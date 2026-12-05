@@ -3895,8 +3895,8 @@ extension ReceiverViewController {
                 .field(CWL("安全区高"), koveSafeHeightField, placeholder: "770"),
                 .info(CWL("CarPlay 可视区"), "\(size.width)×\(safe)")
             ]),
-            SettingsSection(CWL("天气/海拔"), footer: CWL("连接车机后每 10 秒发送一次天气/海拔；关闭后不再发送。"), [
-                .control(CWL("每 10 秒刷新"), koveWeatherSwitch)
+            SettingsSection(CWL("天气/海拔"), footer: CWL("定位每分钟一次、天气每 15 分钟查询一次，每分钟向车机推送一次最新海拔与天气；关闭后不再发送。"), [
+                .control(CWL("发送天气/海拔"), koveWeatherSwitch)
             ]),
             SettingsSection(CWL("自动化"), footer: CWL("仅本机 CarPlay + 凯越输出、App 在前台时生效。通过 192.168.13.x 和 11113 探测车机，不依赖 SSID。"), [
                 .control(CWL("连接车机 Wi-Fi 自动启动"), koveAutoStartSwitch),
