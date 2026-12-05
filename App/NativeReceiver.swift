@@ -1388,17 +1388,19 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     private var onLog: ((String) -> Void)?
     private var fetching = false
 
-    // 推送节奏：每 10 秒一帧；推送前 1.5 秒预取，保证发出去的是"本周期刚取到的"
-    private static let pushInterval: TimeInterval = 10
+    // 节奏：定位 60 秒刷新一次、天气 15 分钟查询一次、推送 60 秒一次。
+    // Open-Meteo 本身 15 分钟才更新，查得更勤只会拿重复数据。
+    private static let pushInterval: TimeInterval = 60
     private static let prefetchLead: TimeInterval = 1.5
-    // 天气查询 60 秒一次（温度是分钟级变量），推送仍为 10 秒一次：
-    // 每个 10 秒周期都发最新海拔 + 上次成功查到的天气。
-    private static let refreshInterval: TimeInterval = 60
+    private static let refreshInterval: TimeInterval = 900
+    private static let locationInterval: TimeInterval = 60
     private static let aqiInterval: TimeInterval = 300
     private static let cacheKey = "koveWeatherCache"
 
     private var latest: [String: Any]?
     private var latestAt: Date?
+    private var lastFix = Date.distantPast
+    private var lastFixRequest = Date.distantPast
     private var lastPush = Date.distantPast
     private var lastPrefetch = Date.distantPast
     private var lastFetchStart = Date.distantPast
@@ -1431,8 +1433,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             m.delegate = self
             m.desiredAccuracy = kCLLocationAccuracyBest
             m.requestWhenInUseAuthorization()
-            m.startUpdatingLocation()
             self.manager = m
+            // 不常驻定位：每 60 秒取一次即可（见 tick 里的 requestFix）
+            self.requestFix()
         }
         queue.async { self.prefetch(force: true) }
         let t = DispatchSource.makeTimerSource(queue: queue)
@@ -1442,9 +1445,18 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         timer = t
     }
 
-    /// 输出停止：保留定位与刷新（缓存继续更新），只把回调换成空实现。
+    /// 输出停止：停掉推送与定位，但保留已缓存的天气与海拔（下次连上车机直接复用）。
+    /// 注意不能只换成空实现——那样 timer 仍存在，start() 会因 `timer != nil` 提前返回，
+    /// 导致第二次启动后不再推送（实测海拔/天气停更）。
     func detach() {
-        onUpdate = { _ in }
+        timer?.cancel()
+        timer = nil
+        onUpdate = nil
+        onLog = nil
+        DispatchQueue.main.async {
+            self.manager?.stopUpdatingLocation()
+            self.manager = nil
+        }
     }
 
     func stop() {
@@ -1460,7 +1472,9 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
         if status == .authorizedWhenInUse || status == .authorizedAlways {
-            manager.startUpdatingLocation()
+            DispatchQueue.main.async {
+                if self.altitude == nil { manager.startUpdatingLocation() }
+            }
             queue.async { self.prefetch(force: true) }
         }
     }
@@ -1470,7 +1484,16 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         queue.async {
             self.altitude = loc.altitude
             self.location = loc
+            self.lastFix = Date()
         }
+        // 单次定位：拿到就停，等下一次 requestFix
+        DispatchQueue.main.async { manager.stopUpdatingLocation() }
+    }
+
+    /// 请求一次定位（单次），拿到后didUpdateLocations 里会自动停。
+    private func requestFix() {
+        guard let m = manager else { return }
+        m.startUpdatingLocation()
     }
 
     /// 每秒驱动：到点推送；推送前 1.5 秒预取一次数据。
@@ -1482,6 +1505,11 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
             lastPush = now
             push(at: now)
             return
+        }
+        // 定位：每分钟刷新一次（不论是否要推送）
+        if now.timeIntervalSince(lastFixRequest) >= Self.locationInterval {
+            lastFixRequest = now
+            DispatchQueue.main.async { self.requestFix() }
         }
         if Self.pushInterval - elapsed <= Self.prefetchLead, lastPrefetch < lastPush {
             lastPrefetch = now
@@ -1595,7 +1623,8 @@ final class KoveWeatherProvider: NSObject, CLLocationManagerDelegate {
         let altValue = altitude ?? location?.altitude
         let alt = altValue.map { String(Int($0.rounded())) } ?? "-"
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
-        logThrottled("天气：取数成功 \(temp)℃ code=\(code) 海拔 \(alt)m（\(time)）", state: "ok-\(temp)-\(code)")
+        let acc = location.map { "±\(Int($0.horizontalAccuracy.rounded()))m" } ?? "无定位"
+        logThrottled("天气：取数成功 \(temp)℃ code=\(code) 海拔 \(alt)m（\(acc)）", state: "ok-\(temp)-\(code)")
         onUpdate?(weather)
     }
 
