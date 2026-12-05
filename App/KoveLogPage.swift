@@ -20,9 +20,9 @@ enum KoveLogStore {
 
 /// 日志页自动滚动的暂停控制。
 /// 只在日志页可见时生效，不影响其他页面。
-enum KoveLogScrollPause {
+final class KoveLogScrollPause: NSObject {
     nonisolated(unsafe) static var isPaused = false
-    nonisolated(unsafe) private weak var activeView: UITextView?
+    nonisolated(unsafe) private static weak var activeView: UITextView?
 
     private static func install() {
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
@@ -51,24 +51,24 @@ enum KoveLogScrollPause {
     }
 
     private static func attachGestures(to view: UITextView) {
-        let longPress = UILongPressGestureRecognizer(target: Self.self,
-                                                     action: #selector(handleLongPress(_:)))
+        let longPress = UILongPressGestureRecognizer(target: KoveLogScrollPause.self,
+                                                     action: #selector(KoveLogScrollPause.handleLongPress(_:)))
         longPress.minimumPressDuration = 0.25
         longPress.cancelsTouchesInView = false
         view.addGestureRecognizer(longPress)
 
-        let tap = UITapGestureRecognizer(target: Self.self, action: #selector(handleTap(_:)))
+        let tap = UITapGestureRecognizer(target: KoveLogScrollPause.self, action: #selector(KoveLogScrollPause.handleTap(_:)))
         tap.cancelsTouchesInView = false
         view.addGestureRecognizer(tap)
     }
 
-    @objc private static func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+    @objc private class func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         isPaused = true
         toast("已暂停滚动，松开手指后可点一下恢复")
     }
 
-    @objc private static func handleTap(_ gesture: UITapGestureRecognizer) {
+    @objc private class func handleTap(_ gesture: UITapGestureRecognizer) {
         guard isPaused else { return }
         isPaused = false
         refreshIfVisible()
