@@ -859,10 +859,11 @@ final class KoveEYOutput {
     private var canvasWidth = 592
     private var canvasHeight = 800
     private var lastSendOK = Date()
-    private var lastSendAttempt = Date()
     private var sendFailureLogged = false
     private var stallTimer: DispatchSourceTimer?
     var onGiveUp: (() -> Void)?
+    private var videoReconnects = 0
+    private var videoReconnectWork: DispatchWorkItem?
     private var testUntil: DispatchTime?
     private var testTimer: DispatchSourceTimer?
 
@@ -877,6 +878,7 @@ final class KoveEYOutput {
             self.onLog = onLog
             self.requestKeyframe = requestKeyframe
             self.running = true
+            self.videoReconnects = 0
             self.log("凯越：连接 \(targetAddress):11113/11111；启动后在仪表按 ESC 切到导航页")
             self.startStallWatchdog()
             self.startControl()
@@ -1112,6 +1114,8 @@ final class KoveEYOutput {
         videoBuffer.removeAll(keepingCapacity: false)
         testTimer?.cancel(); testTimer = nil
         stallTimer?.cancel(); stallTimer = nil
+        videoReconnectWork?.cancel(); videoReconnectWork = nil
+        videoReconnects = 0
         testUntil = nil
         if notify { log("凯越：已停止") }
     }
@@ -1171,6 +1175,26 @@ final class KoveEYOutput {
         c.start(queue: queue)
     }
 
+    /// 视频通道断开后自愈：1 秒后重连 11111 并重发 MIRROR_START。
+    /// 最多连续重试 6 次（约 6 秒），仍失败就交给 180 秒看门狗收尾。
+    private func scheduleVideoReconnect() {
+        guard running, videoReconnectWork == nil else { return }
+        videoReconnects += 1
+        guard videoReconnects <= 6 else {
+            log("凯越：视频通道连续 \(videoReconnects - 1) 次重连失败，停止重试")
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.videoReconnectWork = nil
+            guard self.running, self.video == nil else { return }
+            self.log("凯越：重连视频通道（第 \(self.videoReconnects) 次）")
+            self.startVideo()
+        }
+        videoReconnectWork = work
+        queue.asyncAfter(deadline: .now() + 1.0, execute: work)
+    }
+
     private func startVideo() {
         guard let port = NWEndpoint.Port(rawValue: 11111) else { return }
         let c = NWConnection(host: NWEndpoint.Host(target), port: port, using: .tcp)
@@ -1187,6 +1211,7 @@ final class KoveEYOutput {
                 self.log("凯越：11111 连接失败 \(error.localizedDescription)")
                 self.videoReady = false
                 self.video = nil
+                self.scheduleVideoReconnect()
             case .cancelled:
                 if self.video === c { self.video = nil }
                 self.videoReady = false
@@ -1225,8 +1250,7 @@ final class KoveEYOutput {
 
     private func sendFrame(_ function: UInt8, _ payload: Data) {
         guard let video else { return }
-        // 断线时 30fps × 每帧一条会把日志刷爆，这里只打首次失败
-        lastSendAttempt = Date()
+        // 断线时 30fps × 每帧一条会把日志刷爆，失败只在 sendFailureLogged 处记一次
         var frame = Data([0xAA, 0xBB, 0xCC, function, 0x00, 0x00, 0x00, 0x00])
         var length = UInt32(payload.count).littleEndian
         frame.append(Data(bytes: &length, count: 4))
@@ -1294,14 +1318,27 @@ final class KoveEYOutput {
             guard let self, let c, self.video === c else { return }
             if let data {
                 self.videoBuffer.append(data)
+                // 兜底：异常 length 或长期半包会让缓冲只增不减，超过 256KB 丢弃前半段
+                if self.videoBuffer.count > 262_144 {
+                    self.log("凯越：视频缓冲超过 256KB，丢弃前 64KB")
+                    self.videoBuffer = Data(self.videoBuffer.dropFirst(65_536))
+                }
                 self.parseVideo()
             }
             if let error {
                 self.log("凯越：11111 接收失败 \(error.localizedDescription)")
                 self.videoReady = false
+                self.scheduleVideoReconnect()
                 return
             }
-            if !isComplete { self.receiveVideo(c) }
+            if isComplete {
+                // 车机关闭视频通道（换页/超时/断电），重连后重发 MIRROR_START 即可恢复
+                self.log("凯越：11111 视频通道已关闭，准备重连")
+                self.videoReady = false
+                self.scheduleVideoReconnect()
+                return
+            }
+            self.receiveVideo(c)
         }
     }
 
@@ -1340,11 +1377,14 @@ final class KoveEYOutput {
         let fps = Int(data[10])
         let bitrate = Int(u16le(data, 11))
         guard width > 0, height > 0 else { return }
-        if videoReady { return }
+        // 幂等：重连后车机会再发一次 OK，若此时因旧状态提前返回，画面会停在最后一帧。
+        // 这里无条件重置并请求关键帧，重复 OK 只是多要一次 IDR，代价可忽略。
+        let wasReady = videoReady
         videoReady = true
+        videoReconnects = 0
         frameCount = 0
         startedAt = DispatchTime.now()
-        log("凯越：车机 OK \(width)×\(height) @\(fps)fps \(bitrate)kbps，开始推流")
+        log("凯越：车机 OK \(width)×\(height) @\(fps)fps \(bitrate)kbps\(wasReady ? "（重连）" : "")，开始推流")
         requestKeyframe?()
     }
 
