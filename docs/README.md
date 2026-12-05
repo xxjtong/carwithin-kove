@@ -19,7 +19,7 @@
 
 | 版本 | 内容 |
 |---|---|
-| [1.0.9 系列总结](releases/1.0.9-series.md) | **1.0.9.1–1.0.9.12 总览**：基线升级 + 天气链路 11 次迭代的来龙去脉、设计取舍与实车事实（2026-12-03） |
+| [1.0.9 系列总结](releases/1.0.9-series.md) | **1.0.9.1–1.0.9.15 总览**：基线升级 + 天气链路 11 次迭代的来龙去脉、设计取舍与实车事实（2026-12-03） |
 | [1.0.9.1](releases/1.0.9.1.md) | **基线升级到上游 v1.0.9**：合并 44 个上游提交，保留 EY 定制；`.kove` 值改 100，升级后需重选输出（2026-12-03） |
 | [1.0.7.4](releases/1.0.7.4.md) | 天气改为只推当前位置实时天气 + 海拔，不再下发 7 天 `forecastList`（2026-12-03） |
 
@@ -28,7 +28,7 @@
 | 文档 | 内容 |
 |---|---|
 | [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md) | 相对上游的全部定制：功能总览、代码改动、设置键、边界 |
-| [kove/android-port.md](kove/android-port.md) | Android 移植细节：CarLife 来源、EY 输出、画布/显示区域、构建与验证；**§9 与 iOS 1.0.9.12 的差距** |
+| [kove/android-port.md](kove/android-port.md) | Android 移植细节：CarLife 来源、EY 输出、画布/显示区域、构建与验证；**§9 与 iOS 1.0.9.15 的差距** |
 | [kove/protocol.md](kove/protocol.md) | EY 协议：帧格式、11111/11113、OK 参数、天气/激活 JSON、时序 |
 | [kove/protocol.docx](kove/protocol.docx) | 协议 Word 版（由 Markdown 整理，便于分享） |
 

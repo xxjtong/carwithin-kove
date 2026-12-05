@@ -3,7 +3,7 @@
 > 上游：<https://github.com/xmz28/CarWithin>  
 > 本仓库：<https://github.com/xxjtong/carwithin-kove>（公开分支，AGPL-3.0-only）  
 > 基线：本仓库首个提交 `ea7103d`（上游 iOS 版快照）  
-> 当前：iOS `1.0.9.12`（已合并上游 `v1.0.9`）；Android 仍为 `1.0.7-kove9`（上游 Android 1.0.9 待合并，见 `docs/kove/android-port.md`）
+> 当前：iOS `1.0.9.15`（已合并上游 `v1.0.9`）；Android 仍为 `1.0.7-kove9`（上游 Android 1.0.9 待合并，见 `docs/kove/android-port.md`）
 
 本文档把本仓库相对上游 iOS 版的**全部定制**整理成可审计清单。
 
@@ -172,8 +172,8 @@ var koveWeatherEnabled = true
 
 ### 3.5 `App/Info.plist`
 
-- `CFBundleShortVersionString`：`1.0.9.12`
-- `CFBundleVersion`：`38`
+- `CFBundleShortVersionString`：`1.0.9.15`
+- `CFBundleVersion`：`41`
 - 定位权限说明加入“读取 Wi-Fi 名称、海拔和本地天气”。
 
 ### 3.6 `.github/workflows/build.yml` / `android.yml`
@@ -278,6 +278,9 @@ var koveWeatherEnabled = true
 | 1.0.9.9–9.10 | 打开 App 即预热；逻辑收进 `KoveWeatherProvider`，上游文件零改动 |
 | 1.0.9.11 | 断联 180 秒自动停止 + 视频失败日志去重 |
 | 1.0.9.12 | WMO→TWC 映射按 IBM 官方表修正（6 处） |
+| 1.0.9.13 | 节奏：定位 60 秒 / 天气 900 秒 / 推送 60 秒；修 `detach()` 导致二次投屏不推送 |
+| 1.0.9.14 | 视频通道断线自愈（1 秒重连，最多 6 次）；`handleOK` 幂等；缓冲上限 256KB |
+| 1.0.9.15 | 设置页天气节奏文案与实际一致（无逻辑改动） |
 | 1.0.7.4 | 天气只推当前位置实时天气，去掉 7 天 forecastList |
 | 1.0.7.3 | 天气按官方 TWC 图标码映射，补齐 forecastList/aqi/visibility/pressure |
 | 1.0.7.2 | 凯越输出入口移到「凯越」分组首位 |

@@ -4,7 +4,7 @@
 > 本仓库：`android/`
 > 当前版本：`1.0.7-kove9`（versionCode 12）
 > 产物：`工具/CarWithin/android/CarWithin-Kove-Android-1.0.7-kove9-release.apk`（本地构建，不入库）
-> **与 iOS 的差距**：iOS 已到 `1.0.9.12`，Android 仍是 `1.0.7-kove9`（详见第 9 节）
+> **与 iOS 的差距**：iOS 已到 `1.0.9.15`，Android 仍是 `1.0.7-kove9`（详见第 9 节）
 
 ---
 
@@ -229,7 +229,7 @@ Mac 侧 `Tools/kove/mac_headunit/fake_headunit.py` 监听 21111/21113，通过 `
 | `1.0.7-kove8` | 定位权限/天气重试/GPS 海拔；自动启停全流程；CarWith 30fps 请求 |
 | `1.0.7-kove9` | TWC 天气码 + 7 天预报；5 秒断网巡检连续 2 次停止 CarLife；当前版本 |
 
-## 9. 与 iOS 1.0.9.12 的差距（2026-12-04 核对）
+## 9. 与 iOS 1.0.9.15 的差距（2026-12-05 核对）
 
 Android 侧天气实现集中在 `KoveWeather.java`，与 iOS 的 `KoveWeatherProvider` 已产生代差。
 
