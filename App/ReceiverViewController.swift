@@ -2584,7 +2584,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             stop()
         }
     }
-    @objc private func copyLog() { UIPasteboard.general.string = lines.joined(separator: "\n") }
+    @objc private func copyLog() {
+        // 凯越定制：优先复制 2000 条缓冲
+        UIPasteboard.general.string = KoveLogStore.lines.isEmpty ? lines.joined(separator: "\n") : KoveLogStore.joined
+    }
     private func log(_ message: String) {
         let timestamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         lines.append("\(timestamp)  \(message)"); if lines.count > 200 { lines.removeFirst(lines.count - 200) }
@@ -4354,7 +4357,7 @@ extension ReceiverViewController {
     fileprivate func logPage() -> SettingsPageController {
         let controller = page(CWL("日志")) { [unowned self] in
             [
-                SettingsSection(footer: CWL("最近 200 条，不含 Wi-Fi 密码和 MFi 私钥。"), [.view(logView)]),
+                SettingsSection(footer: CWL("最近 2000 条，不含 Wi-Fi 密码和 MFi 私钥。长按可暂停滚动。"), [.view(logView)]),
                 SettingsSection([.action(CWL("复制日志"), icon: ("doc.on.doc.fill", .systemBlue)) { [unowned self] in
                     self.copyLog(); self.alert(CWL("已复制"), CWL("日志已复制到剪贴板。"))
                 }, .action(CWL("导出诊断日志"), icon: ("square.and.arrow.up", .systemBlue)) { [unowned self] in
@@ -4372,8 +4375,11 @@ extension ReceiverViewController {
         }
         logView.constraints.filter { $0.firstAttribute == .height }.forEach { $0.constant = 380 }
         controller.onAppear = { [unowned self] in
-            self.logView.text = self.lines.joined(separator: "\n")
-            if !self.logView.text.isEmpty { self.logView.scrollRangeToVisible(NSRange(location: self.logView.text.utf16.count - 1, length: 1)) }
+            // 凯越定制：优先用 2000 条缓冲；未安装增强时回落上游的 200 条
+            let text = KoveLogStore.lines.isEmpty ? self.lines.joined(separator: "\n") : KoveLogStore.joined
+            self.logView.text = text
+            KoveLogScrollPause.bind(self.logView)
+            if !text.isEmpty { self.logView.scrollRangeToVisible(NSRange(location: text.utf16.count - 1, length: 1)) }
         }
         return controller
     }

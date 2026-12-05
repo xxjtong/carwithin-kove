@@ -15,6 +15,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
+        KoveLogScrollPause.installIfNeeded()   // 凯越定制：日志 2000 行 + 暂停滚动
         let window = UIWindow(windowScene: scene)
         let navigation = UINavigationController(rootViewController: ReceiverViewController())
         let appearance = UINavigationBarAppearance()
