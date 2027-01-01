@@ -150,6 +150,8 @@ final class NativeReceiver {
     private let kove24 = KoveOutput()
     private let kove800XEY = Kove800XEYOutput()
     private let koveVideoSource = KoveVideoSourceLease()
+    private let kove = KoveEYOutput()
+    private let koveWeather = KoveWeatherProvider()
     private let motorcyclePXC = CfmotoOutput(name: "motorcycle-pxc")
     private let cfmoto5 = CfmotoOutput(name: "cfmoto5")
     private let cfmoto62 = CfmotoOutput(name: "cfmoto62")
@@ -403,6 +405,7 @@ final class NativeReceiver {
         }
         if configuration.tailingSevenAddress != nil { self.tailingSeven.append(data, codec: codec) }
         if configuration.zxmotoAddress != nil { self.zxmoto.append(data, codec: codec, keyframe: keyframe) }
+        if configuration.koveEnabled { self.kove.append(data, codec: codec, keyframe: keyframe) }
         if configuration.carLifeEnabled { self.carLife.append(data, codec: codec) }
         if configuration.carLinkVehiclePort != nil { self.carLinkVehicle.append(data, codec: codec) }
         else if configuration.carLinkHeadUnitAddress != nil { self.carLinkDirect.append(data, codec: codec) }
@@ -664,6 +667,24 @@ final class NativeReceiver {
                     onState: { [weak self] in self?.onZxMotoState?($0) },
                     onLog: { [weak self] in self?.log($0) },
                     requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: CWL("ZxMoto 解码恢复")) })
+            }
+            if configuration.koveEnabled {
+                let generation = self.generation
+                self.kove.onGiveUp = { [weak self] in
+                    self?.queue.async { [weak self] in
+                        guard let self, self.generation == generation else { return }
+                        self.fail(CWL("凯越仪表连接超时 180 秒，已停止 CarPlay。"))
+                    }
+                }
+                self.kove.start(targetAddress: "192.168.13.1",
+                                width: configuration.koveCanvasWidth,
+                                height: configuration.koveCanvasHeight,
+                                onLog: { [weak self] in self?.log($0) },
+                                requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "凯越仪表解码恢复") })
+                if configuration.koveWeatherEnabled {
+                    self.koveWeather.start(onUpdate: { [weak self] data in self?.kove.updateWeather(data) },
+                                           onLog: { [weak self] in self?.log($0) })
+                }
             }
             if configuration.carLifeEnabled {
                 self.carLife.onLog = { [weak self] in self?.log($0) }
@@ -1078,6 +1099,10 @@ final class NativeReceiver {
         }
     }
     /// Thread-safe entry for decoders (local display, browser viewers) that need a fresh keyframe.
+    func showKoveTestPattern() {
+        queue.async { [weak self] in self?.kove.showTestPattern() }
+    }
+
     func requestKeyFrame(reason: String) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -1179,6 +1204,8 @@ final class NativeReceiver {
         kove24.stop()
         kove800XEY.stop()
         koveVideoSource.invalidate()
+        kove.stop()
+        koveWeather.detach()
         motorcycle.stop()
         motorcyclePXC.stop()
         cfmoto5.stop()

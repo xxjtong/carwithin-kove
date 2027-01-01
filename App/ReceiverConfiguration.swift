@@ -58,6 +58,11 @@ struct ReceiverConfiguration {
     var ninebotMode: NinebotOutput.Mode = .fiveInch
     var tailingAddress: String?
     var tailingSevenAddress: String?
+    var koveEnabled = false
+    var koveCanvasWidth = 592
+    var koveCanvasHeight = 800
+    var koveSafeHeight = 770
+    var koveWeatherEnabled = true
     var zxmotoAddress: String?
     var zxmotoPort: UInt16 = 11111
     var tailingPhoneInfo: TailingPhoneInfo?

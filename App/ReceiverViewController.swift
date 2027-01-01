@@ -20,7 +20,7 @@ import UniformTypeIdentifiers
 import Security
 
 final class ReceiverViewController: UIViewController, CLLocationManagerDelegate {
-    private let receiver = NativeReceiver()
+    let receiver = NativeReceiver()
     private let antBMS = ANTBMSController()
     private let bluetooth = BLEBootstrap()
     private let sameDevice = SameDeviceProbe()
@@ -29,14 +29,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let receiverBrowser = TDSCarKitReceiverBrowser()
     private let receiverPicker = UIButton(type: .system)
     private var remoteTarget: TDSCarKitReceiverBrowser.Target?
-    private let modeControl = UISegmentedControl(items: [CWL("接收其他设备"), CWL("本机 CarPlay"), CWL("投送到 iPad")])
+    let modeControl = UISegmentedControl(items: [CWL("接收其他设备"), CWL("本机 CarPlay"), CWL("投送到 iPad")])
     private let nameField = UITextField()
     private let ipField = UITextField()
     private let ssidField = UITextField()
-    private let passwordField = UITextField()
+    let passwordField = UITextField()
     private var passwordLoadedForSSID: String?
     private let channelField = UITextField()
-    private let openNetworkSwitch = UISwitch()
+    let openNetworkSwitch = UISwitch()
     private enum SoundOutput: Int, CaseIterable {
         // Retain the persisted values so the existing Wi-Fi preference survives this change.
         case carWithin = 0, phone = 1, browser = 2
@@ -174,7 +174,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var networkAttempt: WiFiStartup? {
         willSet { networkAttempt?.cancel() }
     }
-    private var waitingForNetwork = false
+    var waitingForNetwork = false
+    var koveAutoStartInFlight = false
+    var koveAutoStartSuppressed = false
+    var koveAutoStartLastAttempt = Date.distantPast
+    var koveAutoStopFailures = 0
+    var koveNetworkTimer: Timer?
     private var networkRestartCount = 0
     private var localStartupID: UUID?
     private let aspectRatioControl = ChoiceMenu(items: [CWL("预设比例")] + ReceiverConfiguration.aspectRatios.map(\.title))
@@ -476,11 +481,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let browserViewersLabel = UILabel()
     private let browserCopyButton = UIButton(type: .system)
     private let bluetoothSetupSwitch = UISwitch()
-    private var needsNetworkDetails: Bool { !projectionStyle.standalone && (modeControl.selectedSegmentIndex != 0 || bluetoothSetupSwitch.isOn) }
+    let koveCanvasWidthField = UITextField()
+    let koveCanvasHeightField = UITextField()
+    let koveSafeHeightField = UITextField()
+    let koveSafePreset = ChoiceMenu(items: ["完整 800", "770", "自定义"])
+    let koveWeatherSwitch = UISwitch()
+    let koveAutoStartSwitch = UISwitch()
+    let koveAutoStopSwitch = UISwitch()
+    let koveWarningLabel = UILabel()
+    var needsNetworkDetails: Bool { !projectionStyle.standalone && (modeControl.selectedSegmentIndex != 0 || bluetoothSetupSwitch.isOn) }
     private let startButton = UIButton(type: .system)
     private let heading = UILabel()
     private let explanation = UILabel()
-    private let statusLabel = UILabel()
+    let statusLabel = UILabel()
     private let startupHint = UILabel()
     private var startupHintTask: DispatchWorkItem?
     private var startupHintGeneration = UUID()
@@ -500,7 +513,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var audioRecoveryTask: UIBackgroundTaskIdentifier = .invalid
     private let keepAliveSwitch = UISwitch()
     private let headUnitOutput = ChoiceMenu(items: HeadUnitOutput.menuOrder.map(\.title), wrapsTitle: true)
-    private enum HeadUnitOutput: Int {
+    enum HeadUnitOutput: Int {
         // Persisted in headUnitOutputV2. Append new modes after existing values.
         case browser, carLife, airPlay, tailing, ninebot, zeeho, ninebotSeven, ninebot43, zeehoSEPlus, zeehoAE2, cfmoto5, cfmoto62, cfmoto700MT, cfmoto800MT, cfmoto675SRR, benelliTRK, vogeDS800X, zontes368E, zontes368G, zontes703RR, qjSRT550, kove625X, moriniXCape1200, kove450Rally, kove800X, shouqu, zeehoAE4i, koveInstrument, zxmoto25, zxmoto26, ns150la, sundiroNS125LA, ns150gx25, zongshenRT150E, zeehoAE5i
         case kove650, qjSaisai450, qjSaisai600RS, cfmoto500SR, vogeSR150C, kove800XEasyConn, kove800XTravel24, kove450R, kove450RR, kove450RRHighPerf
@@ -527,10 +540,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case symHusky150 = 74, zontes175V = 75, symCruisym250 = 76, kymcoH150 = 77, likemoto250 = 78, niuNX = 79
         case cycloneRT250 = 80, qjXiao600 = 81, vogeSR250GT = 82, qj550ES = 83
         case cycloneRC401 = 84, kaiweiT502X = 85
+        // fork：`kove` 是本仓库自己的 EY 输出，rawValue 100 避开上游枚举值。
+        case kove = 100
         case carLinkDirect = 201
         case declaredProtocol = 202
         // Display order is independent of the persisted raw values above.
-        static let menuOrder: [Self] = [.browser, .carLife, .carLinkDirect, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .tailingSeven, .zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .shouqu, .shouqu5, .shouqu5JPEG, .shouqu62, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .wuyangNWZ150, .nwt150Pro2025, .nwt150Compatible, .wuyangNWF150, .storr500, .zongshenRT150E, .ufr150vvl, .zxmoto820r, .zxmoto25, .zxmoto26, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK, .vogeDS625X, .vogeDS800X, .zontes150D, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200, .kove450Rally, .kove800X, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2, .kove800XHard, .symHusky150, .zontes175V, .symCruisym250, .kymcoH150, .likemoto250, .niuNX, .cycloneRT250, .qjXiao600, .vogeSR250GT, .qj550ES, .cycloneRC401, .kaiweiT502X]
+        static let menuOrder: [Self] = [.browser, .carLife, .carLinkDirect, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .tailingSeven, .zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .shouqu, .shouqu5, .shouqu5JPEG, .shouqu62, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .wuyangNWZ150, .nwt150Pro2025, .nwt150Compatible, .wuyangNWF150, .storr500, .zongshenRT150E, .ufr150vvl, .zxmoto820r, .zxmoto25, .zxmoto26, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK, .vogeDS625X, .vogeDS800X, .zontes150D, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200, .kove450Rally, .kove800X, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2, .kove, .symHusky150, .zontes175V, .symCruisym250, .kymcoH150, .likemoto250, .niuNX, .cycloneRT250, .qjXiao600, .vogeSR250GT, .qj550ES, .cycloneRC401, .kaiweiT502X]
         var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
         var isZXMoto: Bool { self == .zxmoto25 || self == .zxmoto26 }
         var zxmotoPresetAddress: String? {
@@ -543,6 +558,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         var title: String {
             switch self {
             case .browser: return CWL("浏览器")
+            case .kove: return CWL("凯越 800X 硬汉")
             case .carLife: return "CarLife"
             case .carLinkDirect: return CWL("CarLink（实验）")
             case .airPlay: return "AirPlay"
@@ -711,7 +727,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         return vehiclePresets.indices.contains(index) ? vehiclePresets[index].preset : nil
     }
 
-    private var outputMode: HeadUnitOutput {
+    var outputMode: HeadUnitOutput {
         if let importedVehicle {
             switch importedVehicle.engine {
             case .ninebotFiveV1: return .ninebot
@@ -776,7 +792,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     override var prefersStatusBarHidden: Bool { fullscreenContainer != nil }
     override var prefersHomeIndicatorAutoHidden: Bool { fullscreenContainer != nil }
     private var displayedVideo = false
-    private var identity: AccessoryIdentity?
+    var identity: AccessoryIdentity?
     private let journal = ProjectionJournal()
     private var healthTimer: Timer?
     private let followPower = UISwitch()
@@ -804,7 +820,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         return CWL("iOS 27.4 暂不支持本机 CarPlay，请等待后续适配。")
     }
     private let versionNotice = UIButton(type: .system)
-    private var running = false
+    var running = false
     private var checkingForUpdates = false
     private var updateCheckTask: Task<Void, Never>?
     private var updateTimer: Timer?
@@ -815,7 +831,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private static let projectURL = URL(string: "https://github.com/xmz28/CarWithin")!
     private static let releasesURL = projectURL.appendingPathComponent("releases")
     private static let authorURL = URL(string: "https://v.douyin.com/x64M2NbYj0A/")!
-    private var lines: [String] = []
+    var lines: [String] = []
     private let logClock: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -1741,6 +1757,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 _ = self.stableBrowserAddress(self.browserAddress)
                 self.refreshNetworkAddresses()
                 self.scheduleInstrumentSuggestion()
+                if path.status == .satisfied {
+                    self.attemptKoveAutoStart(reason: "Wi-Fi 已连接")
+                } else {
+                    self.koveAutoStartSuppressed = false
+                    self.koveAutoStartLastAttempt = .distantPast
+                    self.koveAutoStopFailures = 0
+                    self.stopKoveForNetworkLossIfNeeded()
+                }
             }
         }
         wifiPathMonitor.start(queue: DispatchQueue(label: "CarWithin.wifiPath"))
@@ -1768,10 +1792,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self?.checkForUpdates(manual: false)
             self?.checkForVehiclePresetUpdates()
         }
+        koveNetworkTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.checkKoveNetworkWhileRunning()
+        }
     }
     deinit {
         ae6MemoryTimer?.invalidate()
         updateTimer?.invalidate()
+        koveNetworkTimer?.invalidate()
         instrumentAutoStartTimer?.invalidate()
         wifiPathMonitor.cancel()
         networkStartupTask?.cancel()
@@ -1859,6 +1887,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     private func planDisplay(for screen: CarScreen?) -> DisplayPlan {
+        if outputMode == .kove {
+            let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
+            let size = koveCanvasSize()
+            return DisplayPlan(width: size.width, height: size.height, fps: 30, codec: .h264, iconWidthMM: icon)
+        }
         if carLinkHandoff != nil {
             return DisplayPlan(width: 1280, height: 640, fps: 30, codec: .h264, iconWidthMM: CarPlayInfo.defaultWidthPhysicalMM)
         }
@@ -1977,10 +2010,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let option = options.indices.contains(index) ? options[index] : options[ReceiverConfiguration.defaultResolutionIndex]
         return (option.width, option.height)
     }
-    private func reloadVisibleSettings() {
+    func reloadVisibleSettings() {
         (settingsNavigation?.topViewController as? SettingsPageController)?.reload()
     }
-    private func updateVideoAspect() {
+    func updateVideoAspect() {
         antBMS.recordingVehicleName = headUnitOutput.selectedTitle
         if outputMode == .declaredProtocol, importedVehicle?.negotiatesCanvas == true {
             let plan = running ? (liveDisplay ?? planDisplay(for: nil)) : planDisplay(for: nil)
@@ -2345,6 +2378,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         config.rightHandDrive = driveControl.selectedSegmentIndex == 1
         config.width = plan.width; config.height = plan.height
         config.maxFPS = plan.fps; config.videoCodec = plan.codec
+        config.koveEnabled = outputMode == .kove
+        if outputMode == .kove {
+            let size = koveCanvasSize()
+            config.koveCanvasWidth = size.width
+            config.koveCanvasHeight = size.height
+            config.koveSafeHeight = koveSafeHeightValue()
+            config.koveWeatherEnabled = koveWeatherSwitch.isOn
+        }
         config.widthPhysicalMM = plan.iconWidthMM
         #if DEBUG
         if InstrumentLab.current != nil {
@@ -2594,7 +2635,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         // No table rebuild while the user is typing an SSID or composing Chinese text.
         refreshNetworkSummary()
     }
-    @objc private func loadWiFiPassword() {
+    @objc func loadWiFiPassword() {
         let ssid = ssidField.text ?? ""
         // Merely revisiting the name field must not overwrite an edited password with Keychain.
         guard passwordLoadedForSSID != ssid else { return }
@@ -2821,9 +2862,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         log("无极 250RR · 已停止测试图案")
     }
 
-    @objc private func toggleReceiver() {
+    @objc func toggleReceiver() {
         invalidateInstrumentScan()
-        if running || waitingForNetwork { stop(); return }
+        if running || waitingForNetwork { koveAutoStartSuppressed = true; stop(); return }
         if !restartingAutomatically && !powerObservationEnabled { instrumentPower = InstrumentPowerPolicy() }
         if unsupportedLocal && modeControl.selectedSegmentIndex == 1 && !projectionStyle.standalone {
             statusLabel.text = unsupportedMessage
@@ -3350,7 +3391,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
 
-    private func stop(keepVehicleNavigation: Bool = false, preservingBackgroundAudio: Bool = false,
+    func stop(keepVehicleNavigation: Bool = false, preservingBackgroundAudio: Bool = false,
                       preservingProjectionActivity: Bool = false, allowInstrumentAutoRestart: Bool = false) {
         activeHTTPPort = nil
         refreshLocalAlias()
@@ -3951,6 +3992,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         refreshNetworkAddresses()
         guard running else {
             if !waitingForNetwork { modeChanged() }
+            if koveAutoStartSwitch.isOn {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    self?.attemptKoveAutoStart(reason: "App 回到前台")
+                }
+            }
             return
         }
         if outputMode == .kove800XTravel24 {
@@ -4030,11 +4076,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         log("iOS 内存警告 · 投屏运行中 · 前台=\(state == .active)")
     }
 
-    @objc private func copyLog() { UIPasteboard.general.string = LocalDiagnosticLog.header + lines.map(DiagnosticLogStore.redactCredentials).joined(separator: "\n") }
-    private func log(_ message: String) {
+    @objc private func copyLog() {
+        let body = KoveLogStore.lines.isEmpty ? lines.joined(separator: "\n") : KoveLogStore.joined
+        UIPasteboard.general.string = LocalDiagnosticLog.header + body.split(separator: "\n", omittingEmptySubsequences: false).map { DiagnosticLogStore.redactCredentials(String($0)) }.joined(separator: "\n")
+    }
+    func log(_ message: String) {
         log(message, completion: nil)
     }
-    private func log(_ message: String, completion: (() -> Void)?) {
+    func log(_ message: String, completion: (() -> Void)?) {
         let timestamp = logClock.string(from: Date())
         lines.append("\(timestamp)  \(message)"); if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         if logView.window != nil {
@@ -4069,7 +4118,7 @@ extension ReceiverViewController {
             (CWL("力刻"), [.likemoto250]), (CWL("光阳"), [.kymcoH150]),
             (CWL("升仕"), [.zontes150D, .zontes175V, .zontes368E, .zontes368G, .zontes703RR]),
             (CWL("钱江"), [.qjSRT550, .qjSaisai450, .qjSaisai600RS, .qjXiao600, .qj550ES]),
-            (CWL("凯越"), [.kove625X, .kove650, .kove450Rally, .kove450R, .kove450RR, .kove450RRManIsland2, .kove450RRHighPerf, .kove800X, .kove800XEasyConn, .kove800XTravel24, .kove800XHard]),
+            (CWL("凯越"), [.kove, .kove625X, .kove650, .kove450Rally, .kove450R, .kove450RR, .kove450RRManIsland2, .kove450RRHighPerf, .kove800X, .kove800XEasyConn, .kove800XTravel24]),
             (CWL("摩托莫里尼"), [.moriniXCape1200])
         ]
         headUnitOutput.groups = brands.map { ChoiceMenu.Group(title: $0.0, indices: $0.1.map(\.menuIndex)) }
@@ -4152,6 +4201,7 @@ extension ReceiverViewController {
             headUnitOutput.selectedSegmentIndex = HeadUnitOutput.menuOrder.count + index
         }
         headUnitOutput.addTarget(self, action: #selector(headUnitOutputChanged), for: .valueChanged)
+        configureKoveSettings()
         for (field, key) in [(zeehoAddressField, "zeehoAddress"), (zeehoSEPlusAddressField, "zeehoSEPlusAddress"), (qjZeehoAddressField, "qjZeehoAddress")] {
             field.text = defaults.string(forKey: key) ?? "192.168.0.1"
             field.keyboardType = .decimalPad
@@ -4749,7 +4799,7 @@ extension ReceiverViewController {
         }
     }
 
-    private func alert(_ title: String, _ message: String) {
+    func alert(_ title: String, _ message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: CWL("好"), style: .default))
         (settingsNavigation ?? self).present(alert, animated: true)
@@ -5894,6 +5944,7 @@ extension ReceiverViewController {
         case .carLinkDirect: return carLinkDirectSections()
         case .airPlay: return airPlayOutputSections()
         case .tailing: return tailingOutputSections()
+        case .kove: return koveOutputSections()
         case .tailingSeven:
             return [SettingsSection(outputMode.title, footer: CWL("先加入仪表 Wi-Fi，启动 CarPlay，再从仪表手动进入投屏页面。留空时尝试当前网段的 .1；需要时填写仪表实际地址。"), [
                 .field(CWL("仪表 IP 地址"), tailingSevenAddressField, placeholder: CWL("留空自动发现")),
@@ -6589,7 +6640,7 @@ extension ReceiverViewController {
 
     fileprivate func logPage() -> SettingsPageController {
         let controller = page(CWL("日志")) { [unowned self] in
-            let footer = CWL("这里只显示最近 200 条。导出时包含已保存的日志和设备信息。")
+            let footer = CWL("最近 2000 条，不含 Wi-Fi 密码和 MFi 私钥。长按可暂停滚动。")
             return [
                 SettingsSection(footer: footer, [.view(logView)]),
                 SettingsSection([
@@ -6604,8 +6655,10 @@ extension ReceiverViewController {
         }
         logView.constraints.filter { $0.firstAttribute == .height }.forEach { $0.constant = 380 }
         controller.onAppear = { [unowned self] in
-            self.logView.text = self.lines.joined(separator: "\n")
-            if !self.logView.text.isEmpty { self.logView.scrollRangeToVisible(NSRange(location: self.logView.text.utf16.count - 1, length: 1)) }
+            let text = KoveLogStore.lines.isEmpty ? self.lines.joined(separator: "\n") : KoveLogStore.joined
+            self.logView.text = text
+            KoveLogScrollPause.bind(self.logView)
+            if !text.isEmpty { self.logView.scrollRangeToVisible(NSRange(location: text.utf16.count - 1, length: 1)) }
         }
         return controller
     }

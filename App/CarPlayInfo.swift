@@ -32,7 +32,21 @@ enum CarPlayInfo {
         let drawn = config.dashboardLayout.carPlay
         let area: [String: Any] = ["widthPixels": Int(drawn.width), "heightPixels": Int(drawn.height),
                                    "originXPixels": Int(drawn.minX), "originYPixels": Int(drawn.minY)]
-        var view = area; var safe = area; safe["drawUIOutsideSafeArea"] = true; view["safeArea"] = safe
+        var view = area
+        var safe = area
+        if config.koveEnabled {
+            // 凯越仪表：画布尺寸由车机 OK 决定，CarPlay 可视区高度由用户设置，底部留给仪表状态栏。
+            let originY = Int(drawn.minY)
+            safe["originXPixels"] = Int(drawn.minX)
+            safe["originYPixels"] = originY
+            safe["widthPixels"] = Int(drawn.width)
+            let requested = max(DisplayViewArea.minimumSide, config.koveSafeHeight - originY)
+            safe["heightPixels"] = min(Int(drawn.height), requested)
+            safe["drawUIOutsideSafeArea"] = false
+        } else {
+            safe["drawUIOutsideSafeArea"] = true
+        }
+        view["safeArea"] = safe
         let widthPhysical = config.widthPhysicalMM
         // NWT150 Pro 2025 instrument aspect correction from issue #421.
         let ratio = config.motorcycleProfile == .nwt150Pro2025 ? 1.08 : 1.0
