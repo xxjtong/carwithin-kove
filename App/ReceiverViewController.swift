@@ -6638,7 +6638,7 @@ extension ReceiverViewController {
         }
     }
 
-    fileprivate func logPage() -> SettingsPageController {
+    func logPage() -> SettingsPageController {
         let controller = page(CWL("日志")) { [unowned self] in
             let footer = CWL("最近 2000 条，不含 Wi-Fi 密码和 MFi 私钥。长按可暂停滚动。")
             return [
