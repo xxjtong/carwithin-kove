@@ -4078,7 +4078,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     @objc private func copyLog() {
         let body = KoveLogStore.lines.isEmpty ? lines.joined(separator: "\n") : KoveLogStore.joined
-        UIPasteboard.general.string = LocalDiagnosticLog.header + body.split(separator: "\n", omittingEmptySubsequences: false).map { DiagnosticLogStore.redactCredentials(String($0)) }.joined(separator: "\n")
+        UIPasteboard.general.string = LocalDiagnosticLog.header + body.split(separator: "\n", omittingEmptySubsequences: false).map { DiagnosticLogStore.redactCredentials(in: String($0)) }.joined(separator: "\n")
     }
     func log(_ message: String) {
         log(message, completion: nil)
